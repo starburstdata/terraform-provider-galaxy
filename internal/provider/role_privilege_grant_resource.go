@@ -151,6 +151,7 @@ func (r *role_privilege_grantResource) Read(ctx context.Context, req resource.Re
 
 	roleId := state.RoleId.ValueString()
 	entityId := state.EntityId.ValueString()
+	entityKind := state.EntityKind.ValueString()
 	privilege := state.Privilege.ValueString()
 	grantKind := state.GrantKind.ValueString()
 
@@ -176,7 +177,7 @@ func (r *role_privilege_grantResource) Read(ctx context.Context, req resource.Re
 		"grantKind": grantKind,
 	})
 
-	grant, err := r.client.FindRolePrivilegeGrant(ctx, roleId, entityId, privilege, grantKind, schemaName, tableName, columnName)
+	grant, err := r.client.FindRolePrivilegeGrant(ctx, roleId, entityId, entityKind, privilege, grantKind, schemaName, tableName, columnName)
 	if err != nil {
 		if client.IsNotFound(err) {
 			resp.State.RemoveResource(ctx)

@@ -69,11 +69,8 @@ func (d *rolePrivilegeGrantDataSource) Read(ctx context.Context, req datasource.
 
 	roleId := config.RoleId.ValueString()
 
-	path := "/public/api/v1/role/" + roleId + "/privilege"
 	listAll := !config.ListAllPrivileges.IsNull() && !config.ListAllPrivileges.IsUnknown() && config.ListAllPrivileges.ValueBool()
-	if listAll {
-		path += "?listAllPrivileges=true"
-	}
+	path := client.RolePrivilegeListPath(roleId, listAll)
 
 	tflog.Debug(ctx, "Reading role privilege grants", map[string]interface{}{
 		"roleId":            roleId,
