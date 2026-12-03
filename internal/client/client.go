@@ -86,6 +86,11 @@ type GalaxyClient struct {
 	// roleMu serializes read-modify-write operations on role grants
 	// to prevent concurrent PATCH conflicts (RETRY_SERIALIZABLE errors)
 	roleMu sync.Map // map[string]*sync.Mutex
+
+	// rolePrivileges caches each role's directly granted privilege list for the
+	// lifetime of the client, so refreshing N grants on a role lists it once
+	// instead of N times.
+	rolePrivileges sync.Map // map[string]*rolePrivilegeCache
 }
 
 type TokenResponse struct {
@@ -716,22 +721,17 @@ func (c *GalaxyClient) CreateRolePrivilegeGrant(ctx context.Context, grant inter
 		}
 	}
 
+	// Invalidate even on error: a failed response does not prove the grant was not applied.
+	defer c.invalidateRolePrivileges()
+
 	var result map[string]interface{}
 	err := c.doRequest(ctx, "POST", "/public/api/v1/role/"+roleId+"/privilege:grant", requestBody, &result)
 	return result, err
 }
 
-func (c *GalaxyClient) GetRolePrivilegeGrant(ctx context.Context, grantID string) (map[string]interface{}, error) {
-	var result map[string]interface{}
-	err := c.doRequest(ctx, "GET", "/public/api/v1/rolePrivilegeGrant/"+grantID, nil, &result)
-	return result, err
-}
-
-func (c *GalaxyClient) DeleteRolePrivilegeGrant(ctx context.Context, grantID string) error {
-	return c.doRequest(ctx, "DELETE", "/public/api/v1/rolePrivilegeGrant/"+grantID, nil, nil)
-}
-
 func (c *GalaxyClient) RevokeRolePrivilege(ctx context.Context, roleID string, request interface{}) error {
+	defer c.invalidateRolePrivileges()
+
 	return c.doRequest(ctx, "POST", "/public/api/v1/role/"+roleID+"/privilege:revoke", request, nil)
 }
 
@@ -996,27 +996,138 @@ func (c *GalaxyClient) ListRolePrivileges(ctx context.Context, roleID string) (m
 	return result, err
 }
 
+// rolePrivilegePageSize is the page size requested from the privilege list API.
+// The API default is 100 rows per page; it accepts larger pages at no extra
+// latency, so a larger page cuts the request count for roles with many grants.
+const rolePrivilegePageSize = 1000
+
+// RolePrivilegeListPath returns the path that lists a role's privileges. When
+// listAllPrivileges is false only directly granted privileges are returned.
+func RolePrivilegeListPath(roleID string, listAllPrivileges bool) string {
+	path := fmt.Sprintf("/public/api/v1/role/%s/privilege?pageSize=%d", roleID, rolePrivilegePageSize)
+	if listAllPrivileges {
+		path += "&listAllPrivileges=true"
+	}
+	return path
+}
+
+type rolePrivilegeKey struct {
+	entityID  string
+	privilege string
+	grantKind string
+}
+
+// rolePrivilegeCache holds one role's directly granted privileges. mu is held for
+// the whole lookup, including the list request, so concurrent reads of grants on
+// the same role share a single list.
+type rolePrivilegeCache struct {
+	mu     sync.Mutex
+	loaded bool
+	// listedAt is when the request for the cached list was started. A lookup only
+	// reports a grant as absent from a list requested after the lookup began.
+	listedAt time.Time
+	// settled is set once a miss has been re-listed with backoff, so later misses
+	// on the same role do not repeat the eventual-consistency wait.
+	settled bool
+	grants  map[rolePrivilegeKey][]map[string]interface{}
+}
+
+func (e *rolePrivilegeCache) reset() {
+	e.loaded = false
+	e.settled = false
+	e.grants = nil
+}
+
+func (e *rolePrivilegeCache) load(ctx context.Context, c *GalaxyClient, roleID string) error {
+	e.loaded = false
+	e.grants = nil
+	listedAt := time.Now()
+	results, err := c.GetAllPaginatedResults(ctx, RolePrivilegeListPath(roleID, false))
+	if err != nil {
+		return err
+	}
+
+	grants := make(map[rolePrivilegeKey][]map[string]interface{}, len(results))
+	for _, r := range results {
+		grant, ok := r.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		key := rolePrivilegeKey{}
+		key.entityID, _ = grant["entityId"].(string)
+		key.privilege, _ = grant["privilege"].(string)
+		key.grantKind, _ = grant["grantKind"].(string)
+		grants[key] = append(grants[key], grant)
+	}
+	e.grants = grants
+	e.listedAt = listedAt
+	e.loaded = true
+	return nil
+}
+
+// invalidateRolePrivileges drops every cached privilege list. All roles are
+// dropped rather than just the mutated one because a role can be addressed by
+// more than one identifier (its ID or name=value). Grants and revokes run in the
+// apply phase, after refresh has finished, so this does not cause re-listing
+// during a refresh.
+func (c *GalaxyClient) invalidateRolePrivileges() {
+	c.rolePrivileges.Range(func(_, value interface{}) bool {
+		entry := value.(*rolePrivilegeCache)
+		entry.mu.Lock()
+		entry.reset()
+		entry.mu.Unlock()
+		return true
+	})
+}
+
+// entityKindMatches reports whether a listed grant's entityKind is the one the
+// caller holds. The API stores a Table grant as a Column grant on columnName "*",
+// so a Table grant in state matches that promoted form.
+func entityKindMatches(wanted string, grant map[string]interface{}) bool {
+	kind, _ := grant["entityKind"].(string)
+	if kind == wanted {
+		return true
+	}
+	if wanted == "Table" && kind == "Column" {
+		column, _ := grant["columnName"].(string)
+		return column == "*"
+	}
+	return false
+}
+
 // FindRolePrivilegeGrant searches for a specific privilege grant in a role's privilege list.
-// Retries with exponential backoff to handle eventual consistency in the list API.
+// The list is fetched once per role and cached on the client; granting or revoking a
+// privilege through the client invalidates the cache.
+// A grant is only reported as absent from a list requested after the lookup began, so a
+// miss against an older cached list re-lists the role once; lookups waiting on the same
+// role share that listing. The first miss on a role also re-lists with backoff to handle
+// eventual consistency in the list API; that wait happens once per role, not once per
+// missing grant.
+// entityKind must match the listed grant, allowing for the API's Table→Column promotion.
 // Scope fields (schemaName, tableName, columnName) narrow the match when non-empty;
 // empty strings are ignored so that imports (which lack scope info) still work.
 // Returns the grant map if found, nil if not found after retries, or an error.
-func (c *GalaxyClient) FindRolePrivilegeGrant(ctx context.Context, roleID, entityID, privilege, grantKind, schemaName, tableName, columnName string) (map[string]interface{}, error) {
-	for attempt := 0; attempt < 3; attempt++ {
-		grants, err := c.GetAllPaginatedResults(ctx, "/public/api/v1/role/"+roleID+"/privilege")
-		if err != nil {
-			return nil, err
+// The returned map is shared with other callers and must not be modified.
+func (c *GalaxyClient) FindRolePrivilegeGrant(ctx context.Context, roleID, entityID, entityKind, privilege, grantKind, schemaName, tableName, columnName string) (map[string]interface{}, error) {
+	// Taken before the lock so lookups queued behind a listing can rely on it.
+	lookupStart := time.Now()
+
+	value, _ := c.rolePrivileges.LoadOrStore(roleID, &rolePrivilegeCache{})
+	entry := value.(*rolePrivilegeCache)
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+
+	key := rolePrivilegeKey{entityID: entityID, privilege: privilege, grantKind: grantKind}
+	attempt := 0
+	for {
+		if !entry.loaded {
+			if err := entry.load(ctx, c, roleID); err != nil {
+				return nil, err
+			}
 		}
 
-		for _, g := range grants {
-			grant, ok := g.(map[string]interface{})
-			if !ok {
-				continue
-			}
-			gEntityID, _ := grant["entityId"].(string)
-			gPrivilege, _ := grant["privilege"].(string)
-			gGrantKind, _ := grant["grantKind"].(string)
-			if gEntityID != entityID || gPrivilege != privilege || gGrantKind != grantKind {
+		for _, grant := range entry.grants[key] {
+			if !entityKindMatches(entityKind, grant) {
 				continue
 			}
 
@@ -1042,21 +1153,34 @@ func (c *GalaxyClient) FindRolePrivilegeGrant(ctx context.Context, roleID, entit
 			return grant, nil
 		}
 
-		if attempt < 2 {
-			wait := time.Duration(attempt+1) * 3 * time.Second
-			tflog.Debug(ctx, "Grant not yet visible in privilege list, retrying", map[string]interface{}{
-				"attempt":   attempt + 1,
-				"wait":      wait.String(),
-				"roleId":    roleID,
-				"entityId":  entityID,
-				"privilege": privilege,
-				"grantKind": grantKind,
-			})
-			time.Sleep(wait)
+		// The cached list predates this lookup, so the grant may have become
+		// visible since. Re-list before concluding anything from its absence.
+		if entry.listedAt.Before(lookupStart) {
+			entry.loaded = false
+			continue
 		}
-	}
 
-	return nil, nil
+		if entry.settled || attempt >= 2 {
+			entry.settled = true
+			return nil, nil
+		}
+
+		attempt++
+		wait := time.Duration(attempt) * 3 * time.Second
+		tflog.Debug(ctx, "Grant not yet visible in privilege list, retrying", map[string]interface{}{
+			"attempt":    attempt,
+			"wait":       wait.String(),
+			"roleId":     roleID,
+			"entityId":   entityID,
+			"entityKind": entityKind,
+			"privilege":  privilege,
+			"grantKind":  grantKind,
+		})
+		if err := c.waitForRetry(ctx, wait); err != nil {
+			return nil, err
+		}
+		entry.loaded = false
+	}
 }
 
 func (c *GalaxyClient) ListTags(ctx context.Context) (map[string]interface{}, error) {
@@ -1098,13 +1222,6 @@ func (c *GalaxyClient) UpdatePolicy(ctx context.Context, policyID string, policy
 
 func (c *GalaxyClient) DeletePolicy(ctx context.Context, policyID string) error {
 	return c.doRequest(ctx, "DELETE", "/public/api/v1/policy/"+policyID, nil, nil)
-}
-
-// UpdateRolePrivilegeGrant updates an existing role privilege grant
-func (c *GalaxyClient) UpdateRolePrivilegeGrant(ctx context.Context, grantID string, grant interface{}) (map[string]interface{}, error) {
-	var result map[string]interface{}
-	err := c.doRequest(ctx, "PUT", "/public/api/v1/role/privilege/grant/"+grantID, grant, &result)
-	return result, err
 }
 
 // UpdateRole updates an existing role
