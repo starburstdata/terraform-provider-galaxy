@@ -377,11 +377,9 @@ func (r *cassandra_catalogResource) updateModelFromResponse(ctx context.Context,
 		model.SshTunnelId = types.StringNull()
 	}
 
-	if token, ok := response["token"].(string); ok {
-		model.Token = types.StringValue(token)
-	} else if model.Token.IsUnknown() {
-		model.Token = types.StringNull()
-	}
+	// Token is write-only from the API perspective - the API returns "<Value is encrypted>"
+	// We don't update the token field from the API response since it's not the actual value.
+	// The token field should remain as whatever value was originally planned/configured.
 
 	// Handle validate field
 	if validate, ok := response["validate"].(bool); ok {
