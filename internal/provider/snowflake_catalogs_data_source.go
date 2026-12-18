@@ -68,8 +68,15 @@ func (d *snowflake_catalogsDataSource) Read(ctx context.Context, req datasource.
 
 	tflog.Debug(ctx, "Reading snowflake_catalogs with automatic pagination")
 
+	tagFilters, tagDiags := catalogsTagFilterValues(ctx, config.Tag)
+	resp.Diagnostics.Append(tagDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	path := appendCatalogsTagQuery("/public/api/v1/catalogType/snowflake/catalog", tagFilters)
+
 	// Use automatic pagination to get ALL snowflake catalogs across all pages
-	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, "/public/api/v1/catalog?catalogType=SNOWFLAKE")
+	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, path)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading snowflake_catalogs",
@@ -106,6 +113,8 @@ func (d *snowflake_catalogsDataSource) Read(ctx context.Context, req datasource.
 		emptyList, _ := types.ListValueFrom(ctx, elementType, []datasource_snowflake_catalogs.ResultValue{})
 		config.Result = emptyList
 	}
+
+	config.Tag = catalogsTagStateList(tagFilters)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
 }
@@ -191,12 +200,6 @@ func (d *snowflake_catalogsDataSource) mapSingleSnowflakeCatalog(ctx context.Con
 		attributes["role"] = types.StringNull()
 	}
 
-	if useParallelMode, ok := catalogMap["useParallelMode"].(bool); ok {
-		attributes["use_parallel_mode"] = types.BoolValue(useParallelMode)
-	} else {
-		attributes["use_parallel_mode"] = types.BoolNull()
-	}
-
 	if username, ok := catalogMap["username"].(string); ok {
 		attributes["username"] = types.StringValue(username)
 	} else {
@@ -215,6 +218,17 @@ func (d *snowflake_catalogsDataSource) mapSingleSnowflakeCatalog(ctx context.Con
 	} else {
 		attributes["validate"] = types.BoolNull()
 	}
+
+	attributes["tags"] = mapSnowflakeCatalogsTags(ctx, catalogMap["tags"])
+
+	if v, ok := catalogMap["authenticationType"].(string); ok {
+		attributes["authentication_type"] = types.StringValue(v)
+	} else {
+		attributes["authentication_type"] = types.StringNull()
+	}
+
+	fillUnreturnedAttributes(ctx, "snowflake_catalogs", attributeTypes, attributes, "private_key", "private_key_passphrase")
+
 	// Create the ResultValue using the constructor
 	catalog, diags := datasource_snowflake_catalogs.NewResultValue(attributeTypes, attributes)
 	if diags.HasError() {
@@ -223,4 +237,42 @@ func (d *snowflake_catalogsDataSource) mapSingleSnowflakeCatalog(ctx context.Con
 	}
 
 	return catalog
+}
+
+func mapSnowflakeCatalogsTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_snowflake_catalogs.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_snowflake_catalogs.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_snowflake_catalogs.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_snowflake_catalogs.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

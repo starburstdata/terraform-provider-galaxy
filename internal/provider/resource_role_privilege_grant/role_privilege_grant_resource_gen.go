@@ -141,6 +141,7 @@ func RolePrivilegeGrantResourceSchema(ctx context.Context) schema.Schema {
 						"UseExternalMcpServer",
 						"CreateAgentPersona",
 						"UseAgentPersona",
+						"ManageMcpServer",
 					),
 				},
 			},

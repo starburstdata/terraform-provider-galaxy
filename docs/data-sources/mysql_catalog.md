@@ -31,5 +31,14 @@ description: |-
 - `private_link_id` (String) PrivateLink Identifier
 - `read_only` (Boolean) Is catalog read only
 - `ssh_tunnel_id` (String) SSH tunnel identifier
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
 - `username` (String) MySQL database username
 - `validate` (Boolean) Validate catalog configuration before creation
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)

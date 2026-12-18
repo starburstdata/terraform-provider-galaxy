@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -42,8 +43,7 @@ type mongodb_catalogResource struct {
 // Extended model with additional fields
 type MongodbCatalogModelExtended struct {
 	resource_mongodb_catalog.MongodbCatalogModel
-	Host     types.String `tfsdk:"host"`
-	Database types.String `tfsdk:"database"`
+	Host types.String `tfsdk:"host"`
 }
 
 func (r *mongodb_catalogResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -60,13 +60,6 @@ func (r *mongodb_catalogResource) Schema(ctx context.Context, req resource.Schem
 		DeprecationMessage:  "Use hosts instead. This field will be removed in a future version.",
 		Description:         "Mongodb host (required for direct and sshTunnel connection types)",
 		MarkdownDescription: "Mongodb host (required for direct and sshTunnel connection types)",
-	}
-	baseSchema.Attributes["database"] = schema.StringAttribute{
-		Optional:            true,
-		Computed:            true,
-		DeprecationMessage:  "Include the database in the hosts field (e.g., host:port/database). This field will be removed in a future version.",
-		Description:         "Mongodb database",
-		MarkdownDescription: "Mongodb database",
 	}
 
 	// Fix: validate is a request-only parameter, not returned by API.
@@ -121,9 +114,6 @@ func (r *mongodb_catalogResource) Create(ctx context.Context, req resource.Creat
 	}
 	if plan.Host.IsUnknown() {
 		plan.Host = types.StringNull()
-	}
-	if plan.Database.IsUnknown() {
-		plan.Database = types.StringNull()
 	}
 	if plan.PrivateLinkId.IsUnknown() {
 		plan.PrivateLinkId = types.StringNull()
@@ -233,6 +223,10 @@ func (r *mongodb_catalogResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 
+	if warning := mongodbLegacyDatabaseSuffixWarning(state.Hosts, request); warning != "" {
+		resp.Diagnostics.AddWarning("MongoDB database suffix removed from hosts", warning)
+	}
+
 	tflog.Debug(ctx, "Updating mongodb_catalog", map[string]interface{}{"id": id})
 	response, err := r.client.UpdateCatalog(ctx, "mongodb", id, request)
 	if err != nil {
@@ -311,17 +305,13 @@ func (r *mongodb_catalogResource) modelToCreateRequest(ctx context.Context, mode
 		request["connectionType"] = "direct"
 	}
 
-	// Resolve hosts value from hosts field or deprecated host+database fields
+	// Resolve hosts value from the hosts field or the deprecated host field
 	resolveHosts := func() (string, bool) {
 		if hasHosts {
 			return model.Hosts.ValueString(), true
 		}
 		if hasHost {
-			h := model.Host.ValueString()
-			if db := model.Database.ValueString(); db != "" {
-				h = fmt.Sprintf("%s/%s", h, db)
-			}
-			return h, true
+			return model.Host.ValueString(), true
 		}
 		return "", false
 	}
@@ -422,13 +412,12 @@ func (r *mongodb_catalogResource) updateModelFromResponse(ctx context.Context, m
 		model.ReadOnly = types.BoolValue(readOnly)
 	}
 
-	// Parse hosts field back to host and database
+	// Parse hosts field back to host. A catalog created by an older provider version can store
+	// host:port/database, in which case host is the part before the database suffix.
 	if hosts, ok := response["hosts"].(string); ok && hosts != "" {
 		model.Hosts = types.StringValue(hosts)
-		// Parse format: host:port/database or just host
 		if idx := strings.LastIndex(hosts, "/"); idx != -1 {
 			model.Host = types.StringValue(hosts[:idx])
-			model.Database = types.StringValue(hosts[idx+1:])
 		} else {
 			model.Host = types.StringValue(hosts)
 		}
@@ -438,9 +427,6 @@ func (r *mongodb_catalogResource) updateModelFromResponse(ctx context.Context, m
 		}
 		if model.Host.IsUnknown() {
 			model.Host = types.StringNull()
-		}
-		if model.Database.IsUnknown() {
-			model.Database = types.StringNull()
 		}
 	}
 
@@ -522,4 +508,53 @@ func (r *mongodb_catalogResource) updateModelFromResponse(ctx context.Context, m
 		model.Validate = types.BoolNull()
 	}
 
+	tagsElementType := resource_mongodb_catalog.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: resource_mongodb_catalog.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	tagsAttrTypes := resource_mongodb_catalog.TagsValue{}.AttributeTypes(ctx)
+	if tags, ok := response["tags"].([]interface{}); ok && len(tags) > 0 {
+		tagElements := make([]attr.Value, 0, len(tags))
+		for _, tagRaw := range tags {
+			tagMap, ok := tagRaw.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			tagAttrs := map[string]attr.Value{
+				"name":   types.StringNull(),
+				"tag_id": types.StringNull(),
+			}
+			if v, ok := tagMap["name"].(string); ok {
+				tagAttrs["name"] = types.StringValue(v)
+			}
+			if v, ok := tagMap["tagId"].(string); ok {
+				tagAttrs["tag_id"] = types.StringValue(v)
+			}
+			tagValue, d := resource_mongodb_catalog.NewTagsValue(tagsAttrTypes, tagAttrs)
+			diags.Append(d...)
+			if !d.HasError() {
+				tagElements = append(tagElements, tagValue)
+			}
+		}
+		listValue, d := types.ListValue(tagsElementType, tagElements)
+		diags.Append(d...)
+		model.Tags = listValue
+	} else {
+		listValue, d := types.ListValue(tagsElementType, []attr.Value{})
+		diags.Append(d...)
+		model.Tags = listValue
+	}
+}
+
+// mongodbLegacyDatabaseSuffixWarning describes a hosts change caused by dropping a database suffix
+// (host:port/database) that an older provider version stored. Galaxy validates hosts as a plain
+// host list and has no MongoDB database attribute, so the update sends hosts without the suffix.
+func mongodbLegacyDatabaseSuffixWarning(storedHosts types.String, request map[string]interface{}) string {
+	stored := storedHosts.ValueString()
+	sent, _ := request["hosts"].(string)
+	if storedHosts.IsNull() || storedHosts.IsUnknown() || sent == "" || !strings.Contains(stored, "/") || stored == sent {
+		return ""
+	}
+	return fmt.Sprintf("The catalog's stored hosts value %q includes a database suffix, which Galaxy no longer accepts and does not use. This update sets hosts to %q.", stored, sent)
 }

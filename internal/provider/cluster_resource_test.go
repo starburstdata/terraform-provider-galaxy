@@ -7,14 +7,13 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/id"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
-var clusterTestSuffix = id.UniqueId()[10:24]
+var clusterTestSuffix = testSuffix
 
 func TestAccResourceCluster_Basic(t *testing.T) {
 	name := "basic-cluster-" + clusterTestSuffix

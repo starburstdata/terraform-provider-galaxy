@@ -68,8 +68,15 @@ func (d *postgresql_catalogsDataSource) Read(ctx context.Context, req datasource
 
 	tflog.Debug(ctx, "Reading postgresql_catalogs with automatic pagination")
 
+	tagFilters, tagDiags := catalogsTagFilterValues(ctx, config.Tag)
+	resp.Diagnostics.Append(tagDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	path := appendCatalogsTagQuery("/public/api/v1/catalogType/postgresql/catalog", tagFilters)
+
 	// Use automatic pagination to get ALL PostgreSQL catalogs across all pages
-	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, "/public/api/v1/catalog?catalogType=POSTGRESQL")
+	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, path)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading postgresql_catalogs",
@@ -106,6 +113,8 @@ func (d *postgresql_catalogsDataSource) Read(ctx context.Context, req datasource
 		emptyList, _ := types.ListValueFrom(ctx, elementType, []datasource_postgresql_catalogs.ResultValue{})
 		config.Result = emptyList
 	}
+
+	config.Tag = catalogsTagStateList(tagFilters)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
 }
@@ -232,6 +241,9 @@ func (d *postgresql_catalogsDataSource) mapSinglePostgresqlCatalog(ctx context.C
 	} else {
 		attributes["validate"] = types.BoolNull()
 	}
+
+	attributes["tags"] = mapPostgresqlCatalogsTags(ctx, catalogMap["tags"])
+
 	// Create the ResultValue using the constructor
 	catalog, diags := datasource_postgresql_catalogs.NewResultValue(attributeTypes, attributes)
 	if diags.HasError() {
@@ -240,4 +252,42 @@ func (d *postgresql_catalogsDataSource) mapSinglePostgresqlCatalog(ctx context.C
 	}
 
 	return catalog
+}
+
+func mapPostgresqlCatalogsTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_postgresql_catalogs.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_postgresql_catalogs.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_postgresql_catalogs.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_postgresql_catalogs.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

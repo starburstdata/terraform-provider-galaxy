@@ -18,8 +18,7 @@ locals {
 # Create a MongoDB catalog
 resource "galaxy_mongodb_catalog" "example" {
   name            = "mongodbcatalog${local.timestamp}"
-  host            = "mongodb.us-east-1.amazonaws.com"
-  database        = "mydatabase"
+  hosts           = "mongodb.us-east-1.amazonaws.com:27017"
   username        = "mongodbuser"
   password        = "mongodbpassword"
   read_only       = false
