@@ -24,13 +24,23 @@ description: |-
 - `access_key` (String) AWS access key
 - `auth_type` (String)
 - `description` (String) Catalog description
-- `endpoint` (String) Redshift cluster endpoint
+- `endpoint` (String) Redshift cluster endpoint. Exactly one of endpoint or privateLinkId must be provided.
 - `name` (String) Catalog name
 - `password` (String) Password
+- `private_link_id` (String) PrivateLink identifier. Exactly one of endpoint or privateLinkId must be provided.
 - `read_only` (Boolean) Is catalog read only
 - `region` (String) AWS region
 - `role_arn` (String) AWS cross account role ARN
 - `secret_key` (String) AWS secret key
 - `ssh_tunnel_id` (String) SSH tunnel identifier
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
 - `username` (String) Username
 - `validate` (Boolean) Validate catalog configuration before creation
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)

@@ -68,8 +68,15 @@ func (d *cassandra_catalogsDataSource) Read(ctx context.Context, req datasource.
 
 	tflog.Debug(ctx, "Reading cassandra_catalogs with automatic pagination")
 
+	tagFilters, tagDiags := catalogsTagFilterValues(ctx, config.Tag)
+	resp.Diagnostics.Append(tagDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	path := appendCatalogsTagQuery("/public/api/v1/catalogType/cassandra/catalog", tagFilters)
+
 	// Use type-specific endpoint to get detailed Cassandra catalog information
-	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, "/public/api/v1/catalogType/cassandra/catalog")
+	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, path)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading cassandra_catalogs",
@@ -106,6 +113,8 @@ func (d *cassandra_catalogsDataSource) Read(ctx context.Context, req datasource.
 		emptyList, _ := types.ListValueFrom(ctx, elementType, []datasource_cassandra_catalogs.ResultValue{})
 		config.Result = emptyList
 	}
+
+	config.Tag = catalogsTagStateList(tagFilters)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
 }
@@ -223,8 +232,11 @@ func (d *cassandra_catalogsDataSource) mapSingleCassandraCatalog(ctx context.Con
 	// Map ssh_tunnel_id - not available in Cassandra API, always null
 	attributes["ssh_tunnel_id"] = types.StringNull()
 
-	// Map tls_enabled - not available in Cassandra API, always null
-	attributes["tls_enabled"] = types.BoolNull()
+	if tlsEnabled, ok := catalogMap["tlsEnabled"].(bool); ok {
+		attributes["tls_enabled"] = types.BoolValue(tlsEnabled)
+	} else {
+		attributes["tls_enabled"] = types.BoolNull()
+	}
 
 	// Map token - not available in Cassandra API, always null
 	attributes["token"] = types.StringNull()
@@ -242,6 +254,9 @@ func (d *cassandra_catalogsDataSource) mapSingleCassandraCatalog(ctx context.Con
 	} else {
 		attributes["validate"] = types.BoolNull()
 	}
+
+	attributes["tags"] = mapCassandraCatalogsTags(ctx, catalogMap["tags"])
+
 	// Create the ResultValue using the constructor
 	catalog, diags := datasource_cassandra_catalogs.NewResultValue(attributeTypes, attributes)
 	if diags.HasError() {
@@ -250,4 +265,42 @@ func (d *cassandra_catalogsDataSource) mapSingleCassandraCatalog(ctx context.Con
 	}
 
 	return catalog
+}
+
+func mapCassandraCatalogsTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_cassandra_catalogs.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_cassandra_catalogs.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_cassandra_catalogs.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_cassandra_catalogs.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

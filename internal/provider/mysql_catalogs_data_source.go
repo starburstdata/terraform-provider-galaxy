@@ -68,8 +68,15 @@ func (d *mysql_catalogsDataSource) Read(ctx context.Context, req datasource.Read
 
 	tflog.Debug(ctx, "Reading mysql_catalogs with automatic pagination")
 
+	tagFilters, tagDiags := catalogsTagFilterValues(ctx, config.Tag)
+	resp.Diagnostics.Append(tagDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	path := appendCatalogsTagQuery("/public/api/v1/catalogType/mysql/catalog", tagFilters)
+
 	// Use automatic pagination to get ALL mysql catalogs across all pages
-	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, "/public/api/v1/catalog?catalogType=MYSQL")
+	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, path)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading mysql_catalogs",
@@ -106,6 +113,8 @@ func (d *mysql_catalogsDataSource) Read(ctx context.Context, req datasource.Read
 		emptyList, _ := types.ListValueFrom(ctx, elementType, []datasource_mysql_catalogs.ResultValue{})
 		config.Result = emptyList
 	}
+
+	config.Tag = catalogsTagStateList(tagFilters)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
 }
@@ -197,6 +206,29 @@ func (d *mysql_catalogsDataSource) mapSingleMysqlCatalog(ctx context.Context, ca
 	} else {
 		attributes["validate"] = types.BoolNull()
 	}
+
+	attributes["tags"] = mapMysqlCatalogsTags(ctx, catalogMap["tags"])
+
+	if v, ok := catalogMap["host"].(string); ok {
+		attributes["host"] = types.StringValue(v)
+	} else {
+		attributes["host"] = types.StringNull()
+	}
+
+	if v, ok := catalogMap["privateLinkId"].(string); ok {
+		attributes["private_link_id"] = types.StringValue(v)
+	} else {
+		attributes["private_link_id"] = types.StringNull()
+	}
+
+	if v, ok := catalogMap["sshTunnelId"].(string); ok {
+		attributes["ssh_tunnel_id"] = types.StringValue(v)
+	} else {
+		attributes["ssh_tunnel_id"] = types.StringNull()
+	}
+
+	fillUnreturnedAttributes(ctx, "mysql_catalogs", attributeTypes, attributes)
+
 	// Create the ResultValue using the constructor
 	catalog, diags := datasource_mysql_catalogs.NewResultValue(attributeTypes, attributes)
 	if diags.HasError() {
@@ -205,4 +237,42 @@ func (d *mysql_catalogsDataSource) mapSingleMysqlCatalog(ctx context.Context, ca
 	}
 
 	return catalog
+}
+
+func mapMysqlCatalogsTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_mysql_catalogs.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_mysql_catalogs.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_mysql_catalogs.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_mysql_catalogs.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

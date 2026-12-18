@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -294,6 +295,10 @@ func (r *cassandra_catalogResource) modelToCreateRequest(ctx context.Context, mo
 		request["validate"] = model.Validate.ValueBool()
 	}
 
+	if !model.TlsEnabled.IsNull() && !model.TlsEnabled.IsUnknown() {
+		request["tlsEnabled"] = model.TlsEnabled.ValueBool()
+	}
+
 	return request
 }
 
@@ -383,5 +388,49 @@ func (r *cassandra_catalogResource) updateModelFromResponse(ctx context.Context,
 		model.Validate = types.BoolValue(validate)
 	} else if model.Validate.IsUnknown() {
 		model.Validate = types.BoolNull()
+	}
+
+	if tlsEnabled, ok := response["tlsEnabled"].(bool); ok {
+		model.TlsEnabled = types.BoolValue(tlsEnabled)
+	} else if model.TlsEnabled.IsUnknown() {
+		model.TlsEnabled = types.BoolNull()
+	}
+
+	tagsElementType := resource_cassandra_catalog.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: resource_cassandra_catalog.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	tagsAttrTypes := resource_cassandra_catalog.TagsValue{}.AttributeTypes(ctx)
+	if tags, ok := response["tags"].([]interface{}); ok && len(tags) > 0 {
+		tagElements := make([]attr.Value, 0, len(tags))
+		for _, tagRaw := range tags {
+			tagMap, ok := tagRaw.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			tagAttrs := map[string]attr.Value{
+				"name":   types.StringNull(),
+				"tag_id": types.StringNull(),
+			}
+			if v, ok := tagMap["name"].(string); ok {
+				tagAttrs["name"] = types.StringValue(v)
+			}
+			if v, ok := tagMap["tagId"].(string); ok {
+				tagAttrs["tag_id"] = types.StringValue(v)
+			}
+			tagValue, d := resource_cassandra_catalog.NewTagsValue(tagsAttrTypes, tagAttrs)
+			diags.Append(d...)
+			if !d.HasError() {
+				tagElements = append(tagElements, tagValue)
+			}
+		}
+		listValue, d := types.ListValue(tagsElementType, tagElements)
+		diags.Append(d...)
+		model.Tags = listValue
+	} else {
+		listValue, d := types.ListValue(tagsElementType, []attr.Value{})
+		diags.Append(d...)
+		model.Tags = listValue
 	}
 }

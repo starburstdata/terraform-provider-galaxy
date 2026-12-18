@@ -68,8 +68,15 @@ func (d *gcs_catalogsDataSource) Read(ctx context.Context, req datasource.ReadRe
 
 	tflog.Debug(ctx, "Reading gcs_catalogs with automatic pagination")
 
+	tagFilters, tagDiags := catalogsTagFilterValues(ctx, config.Tag)
+	resp.Diagnostics.Append(tagDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	path := appendCatalogsTagQuery("/public/api/v1/catalogType/gcs/catalog", tagFilters)
+
 	// Use automatic pagination to get ALL GCS catalogs across all pages
-	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, "/public/api/v1/catalogType/gcs/catalog")
+	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, path)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading gcs_catalogs",
@@ -106,6 +113,8 @@ func (d *gcs_catalogsDataSource) Read(ctx context.Context, req datasource.ReadRe
 		emptyList, _ := types.ListValueFrom(ctx, elementType, []datasource_gcs_catalogs.ResultValue{})
 		config.Result = emptyList
 	}
+
+	config.Tag = catalogsTagStateList(tagFilters)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
 }
@@ -235,6 +244,8 @@ func (d *gcs_catalogsDataSource) mapSingleGcsCatalog(ctx context.Context, catalo
 		attributes["validate"] = types.BoolNull()
 	}
 
+	attributes["tags"] = mapGcsCatalogsTags(ctx, catalogMap["tags"])
+
 	catalog, diags := datasource_gcs_catalogs.NewResultValue(attributeTypes, attributes)
 	if diags.HasError() {
 		tflog.Error(ctx, fmt.Sprintf("Error creating GCS catalog ResultValue: %v", diags))
@@ -242,4 +253,42 @@ func (d *gcs_catalogsDataSource) mapSingleGcsCatalog(ctx context.Context, catalo
 	}
 
 	return catalog
+}
+
+func mapGcsCatalogsTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_gcs_catalogs.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_gcs_catalogs.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_gcs_catalogs.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_gcs_catalogs.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

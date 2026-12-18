@@ -33,6 +33,16 @@ description: |-
 - `read_only` (Boolean) Is catalog read only
 - `region` (String) AstraDB region
 - `ssh_tunnel_id` (String) SSH tunnel identifier
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
+- `tls_enabled` (Boolean) Use TLS for Cassandra connections. Defaults to true for direct connections and false for SSH tunnel connections.
 - `token` (String) AstraDB token
 - `username` (String) Cassandra username
 - `validate` (Boolean) Validate catalog configuration before creation
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)

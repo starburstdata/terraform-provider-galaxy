@@ -33,6 +33,15 @@ description: |-
 - `read_only` (Boolean) Is catalog read only
 - `regions` (List of String) MongoDB regions
 - `ssh_tunnel_id` (String) SSH tunnel identifier
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
 - `tls_enabled` (Boolean) Use TLS for connections. Defaults to true.
 - `username` (String) MongoDB username
 - `validate` (Boolean) Validate catalog configuration before creation
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)

@@ -27,4 +27,13 @@ description: |-
 - `parent_project_id` (String) The Google Cloud Project ID to bill for the export. Mutually required with projectId
 - `project_id` (String) The Google Cloud Project ID. Mutually required with parentProjectId
 - `read_only` (Boolean) Is catalog read only
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
 - `validate` (Boolean) Validate catalog configuration before creation
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)

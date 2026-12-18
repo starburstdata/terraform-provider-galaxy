@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -91,11 +92,13 @@ func (d *dataQualitySummariesDataSource) updateModelFromResponse(ctx context.Con
 				catalogSummary := datasource_data_quality_summaries.CatalogSummariesValue{
 					CatalogId:             types.StringValue(getStringFromMap(itemMap, "catalogId")),
 					CatalogName:           types.StringValue(getStringFromMap(itemMap, "catalogName")),
+					CatalogType:           dataQualityCatalogType(itemMap),
 					EvaluatedChecks:       types.Int64Value(getInt64FromMap(itemMap, "evaluatedChecks")),
 					FailedChecks:          types.Int64Value(getInt64FromMap(itemMap, "failedChecks")),
 					NotYetEvaluatedChecks: types.Int64Value(getInt64FromMap(itemMap, "notYetEvaluatedChecks")),
 					NumberOfChecks:        types.Int64Value(getInt64FromMap(itemMap, "numberOfChecks")),
 					SuccessfulChecks:      types.Int64Value(getInt64FromMap(itemMap, "successfulChecks")),
+					Tags:                  mapDataQualitySummariesTags(ctx, itemMap["tags"]),
 				}
 				catalogList = append(catalogList, catalogSummary)
 			}
@@ -185,4 +188,51 @@ func (d *dataQualitySummariesDataSource) updateModelFromResponse(ctx context.Con
 	} else {
 		model.SeverityCounts = types.ListNull(datasource_data_quality_summaries.SeverityCountsType{})
 	}
+}
+
+func mapDataQualitySummariesTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_data_quality_summaries.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_data_quality_summaries.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_data_quality_summaries.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_data_quality_summaries.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
+}
+
+// dataQualityCatalogType returns null when the rollup has no catalogType, which the API omits for
+// catalogs without a type-specific endpoint.
+func dataQualityCatalogType(itemMap map[string]interface{}) types.String {
+	if v, ok := itemMap["catalogType"].(string); ok {
+		return types.StringValue(v)
+	}
+	return types.StringNull()
 }

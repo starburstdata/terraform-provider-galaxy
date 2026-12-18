@@ -69,8 +69,15 @@ func (d *s3_catalogsDataSource) Read(ctx context.Context, req datasource.ReadReq
 	tflog.Info(ctx, "========== STARTING S3_CATALOGS DATA SOURCE READ ==========")
 	tflog.Debug(ctx, "Reading s3_catalogs with automatic pagination")
 
+	tagFilters, tagDiags := catalogsTagFilterValues(ctx, config.Tag)
+	resp.Diagnostics.Append(tagDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	path := appendCatalogsTagQuery("/public/api/v1/catalogType/s3/catalog", tagFilters)
+
 	// Use automatic pagination to get ALL S3 catalogs across all pages
-	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, "/public/api/v1/catalogType/s3/catalog")
+	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, path)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading s3_catalogs",
@@ -105,6 +112,8 @@ func (d *s3_catalogsDataSource) Read(ctx context.Context, req datasource.ReadReq
 		emptyList, _ := types.ListValueFrom(ctx, elementType, []datasource_s3_catalogs.ResultValue{})
 		config.Result = emptyList
 	}
+
+	config.Tag = catalogsTagStateList(tagFilters)
 
 	// Return the complete config object that matches the expected schema
 	resp.Diagnostics.Append(resp.State.Set(ctx, config)...)
@@ -326,6 +335,8 @@ func (d *s3_catalogsDataSource) mapSingleS3Catalog(ctx context.Context, catalogM
 		attributes["metadata_max_staleness_seconds"] = types.Int64Null()
 	}
 
+	attributes["tags"] = mapS3CatalogsTags(ctx, catalogMap["tags"])
+
 	// Create the ResultValue using the constructor
 	catalog, diags := datasource_s3_catalogs.NewResultValue(attributeTypes, attributes)
 	if diags.HasError() {
@@ -335,4 +346,42 @@ func (d *s3_catalogsDataSource) mapSingleS3Catalog(ctx context.Context, catalogM
 
 	tflog.Debug(ctx, "mapSingleS3Catalog result created successfully")
 	return catalog
+}
+
+func mapS3CatalogsTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_s3_catalogs.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_s3_catalogs.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_s3_catalogs.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_s3_catalogs.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

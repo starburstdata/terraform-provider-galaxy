@@ -68,8 +68,15 @@ func (d *mongodb_catalogsDataSource) Read(ctx context.Context, req datasource.Re
 
 	tflog.Debug(ctx, "Reading mongodb_catalogs with automatic pagination")
 
+	tagFilters, tagDiags := catalogsTagFilterValues(ctx, config.Tag)
+	resp.Diagnostics.Append(tagDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	path := appendCatalogsTagQuery("/public/api/v1/catalogType/mongodb/catalog", tagFilters)
+
 	// Use automatic pagination to get ALL mongodb catalogs across all pages
-	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, "/public/api/v1/catalog?catalogType=MONGODB")
+	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, path)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading mongodb_catalogs",
@@ -107,6 +114,8 @@ func (d *mongodb_catalogsDataSource) Read(ctx context.Context, req datasource.Re
 		config.Result = emptyList
 	}
 
+	config.Tag = catalogsTagStateList(tagFilters)
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
 }
 
@@ -143,7 +152,7 @@ func (d *mongodb_catalogsDataSource) mapSingleMongodbCatalog(ctx context.Context
 	}
 
 	// Map other required fields
-	if name, ok := catalogMap["catalogName"].(string); ok {
+	if name, ok := catalogMap["name"].(string); ok {
 		attributes["name"] = types.StringValue(name)
 	} else {
 		attributes["name"] = types.StringNull()
@@ -242,6 +251,8 @@ func (d *mongodb_catalogsDataSource) mapSingleMongodbCatalog(ctx context.Context
 		attributes["validate"] = types.BoolNull()
 	}
 
+	attributes["tags"] = mapMongodbCatalogsTags(ctx, catalogMap["tags"])
+
 	// Create the ResultValue using the constructor
 	catalog, diags := datasource_mongodb_catalogs.NewResultValue(attributeTypes, attributes)
 	if diags.HasError() {
@@ -250,4 +261,42 @@ func (d *mongodb_catalogsDataSource) mapSingleMongodbCatalog(ctx context.Context
 	}
 
 	return catalog
+}
+
+func mapMongodbCatalogsTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_mongodb_catalogs.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_mongodb_catalogs.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_mongodb_catalogs.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_mongodb_catalogs.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

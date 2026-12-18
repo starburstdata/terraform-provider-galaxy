@@ -29,11 +29,22 @@ Read-Only:
 
 - `catalog_id` (String) Catalog ID (read only)
 - `catalog_name` (String) Catalog name (read only)
+- `catalog_type` (String) Type segment of the type-specific catalog endpoint that serves this catalog. Absent if no such endpoint exists (read only)
 - `evaluated_checks` (Number) Number of evaluated quality checks
 - `failed_checks` (Number) Number of failed quality checks
 - `not_yet_evaluated_checks` (Number) Number of not yet evaluated quality checks
 - `number_of_checks` (Number) Total number of quality checks
 - `successful_checks` (Number) Number of successful quality checks
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--catalog_summaries--tags))
+
+<a id="nestedatt--catalog_summaries--tags"></a>
+### Nested Schema for `catalog_summaries.tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)
+
 
 
 <a id="nestedatt--category_counts"></a>

@@ -13,6 +13,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -65,6 +67,24 @@ func (r *opensearch_catalogResource) Schema(ctx context.Context, req resource.Sc
 		s.Attributes["catalog_id"] = attr
 	}
 
+	// endpoint and private_link_id are mutually exclusive; an absent value is represented as null,
+	// so neither attribute is Computed.
+	if attr, ok := s.Attributes["endpoint"].(schema.StringAttribute); ok {
+		attr.Computed = false
+		attr.Validators = append(attr.Validators, stringvalidator.ExactlyOneOf(path.MatchRoot("endpoint"), path.MatchRoot("private_link_id")))
+		attr.PlanModifiers = append(attr.PlanModifiers, replaceOnConnectionModeSwitch())
+		s.Attributes["endpoint"] = attr
+	}
+	if attr, ok := s.Attributes["private_link_id"].(schema.StringAttribute); ok {
+		attr.Computed = false
+		attr.Validators = append(attr.Validators,
+			stringvalidator.ExactlyOneOf(path.MatchRoot("endpoint"), path.MatchRoot("private_link_id")),
+			stringvalidator.ConflictsWith(path.MatchRoot("ssh_tunnel_id")),
+		)
+		attr.PlanModifiers = append(attr.PlanModifiers, replaceOnConnectionModeSwitch())
+		s.Attributes["private_link_id"] = attr
+	}
+
 	resp.Schema = s
 }
 
@@ -113,6 +133,12 @@ func (r *opensearch_catalogResource) Create(ctx context.Context, req resource.Cr
 	}
 	if plan.SecretKey.IsUnknown() {
 		plan.SecretKey = types.StringNull()
+	}
+	if plan.Endpoint.IsUnknown() {
+		plan.Endpoint = types.StringNull()
+	}
+	if plan.PrivateLinkId.IsUnknown() {
+		plan.PrivateLinkId = types.StringNull()
 	}
 	if plan.SshTunnelId.IsUnknown() {
 		plan.SshTunnelId = types.StringNull()
@@ -256,7 +282,23 @@ func (r *opensearch_catalogResource) modelToCreateRequest(ctx context.Context, m
 
 	// Required fields
 	request["name"] = model.Name.ValueString()
-	request["endpoint"] = model.Endpoint.ValueString()
+	hasEndpoint := !model.Endpoint.IsNull() && !model.Endpoint.IsUnknown() && model.Endpoint.ValueString() != ""
+	hasPrivateLinkId := !model.PrivateLinkId.IsNull() && !model.PrivateLinkId.IsUnknown() && model.PrivateLinkId.ValueString() != ""
+	hasSshTunnelId := !model.SshTunnelId.IsNull() && !model.SshTunnelId.IsUnknown() && model.SshTunnelId.ValueString() != ""
+	if hasEndpoint == hasPrivateLinkId {
+		diags.AddError("Invalid configuration", "Exactly one of endpoint or private_link_id must be specified for opensearch_catalog")
+		return request
+	}
+	if hasPrivateLinkId && hasSshTunnelId {
+		diags.AddError("Invalid configuration", "ssh_tunnel_id and private_link_id are mutually exclusive for opensearch_catalog")
+		return request
+	}
+	if hasEndpoint {
+		request["endpoint"] = model.Endpoint.ValueString()
+	}
+	if hasPrivateLinkId {
+		request["privateLinkId"] = model.PrivateLinkId.ValueString()
+	}
 	request["authType"] = model.AuthType.ValueString()
 	request["readOnly"] = model.ReadOnly.ValueBool()
 
@@ -337,8 +379,16 @@ func (r *opensearch_catalogResource) updateModelFromResponse(ctx context.Context
 		model.AuthType = types.StringValue(authType)
 	}
 
-	if endpoint, ok := response["endpoint"].(string); ok {
+	if endpoint, ok := response["endpoint"].(string); ok && endpoint != "" {
 		model.Endpoint = types.StringValue(endpoint)
+	} else {
+		model.Endpoint = types.StringNull()
+	}
+
+	if privateLinkId, ok := response["privateLinkId"].(string); ok && privateLinkId != "" {
+		model.PrivateLinkId = types.StringValue(privateLinkId)
+	} else {
+		model.PrivateLinkId = types.StringNull()
 	}
 
 	if port, ok := response["port"].(float64); ok {
@@ -392,4 +442,41 @@ func (r *opensearch_catalogResource) updateModelFromResponse(ctx context.Context
 		model.Validate = types.BoolNull()
 	}
 
+	tagsElementType := resource_opensearch_catalog.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: resource_opensearch_catalog.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	tagsAttrTypes := resource_opensearch_catalog.TagsValue{}.AttributeTypes(ctx)
+	if tags, ok := response["tags"].([]interface{}); ok && len(tags) > 0 {
+		tagElements := make([]attr.Value, 0, len(tags))
+		for _, tagRaw := range tags {
+			tagMap, ok := tagRaw.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			tagAttrs := map[string]attr.Value{
+				"name":   types.StringNull(),
+				"tag_id": types.StringNull(),
+			}
+			if v, ok := tagMap["name"].(string); ok {
+				tagAttrs["name"] = types.StringValue(v)
+			}
+			if v, ok := tagMap["tagId"].(string); ok {
+				tagAttrs["tag_id"] = types.StringValue(v)
+			}
+			tagValue, d := resource_opensearch_catalog.NewTagsValue(tagsAttrTypes, tagAttrs)
+			diags.Append(d...)
+			if !d.HasError() {
+				tagElements = append(tagElements, tagValue)
+			}
+		}
+		listValue, d := types.ListValue(tagsElementType, tagElements)
+		diags.Append(d...)
+		model.Tags = listValue
+	} else {
+		listValue, d := types.ListValue(tagsElementType, []attr.Value{})
+		diags.Append(d...)
+		model.Tags = listValue
+	}
 }

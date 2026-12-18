@@ -18,7 +18,6 @@ description: |-
 ### Required
 
 - `auth_type` (String)
-- `endpoint` (String) OpenSearch cluster endpoint
 - `name` (String) Catalog name
 - `read_only` (Boolean) Is catalog read only
 
@@ -28,8 +27,10 @@ description: |-
 
 - `access_key` (String) AWS access key
 - `description` (String) Catalog description
+- `endpoint` (String) OpenSearch cluster endpoint. Exactly one of endpoint or privateLinkId must be provided.
 - `password` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Password
 - `port` (Number) OpenSearch cluster port. Defaults to 443.
+- `private_link_id` (String) PrivateLink identifier. Exactly one of endpoint or privateLinkId must be provided.
 - `region` (String) AWS region
 - `role_arn` (String) AWS cross account role ARN
 - `secret_key` (String) AWS secret key
@@ -41,6 +42,15 @@ description: |-
 
 - `catalog_id` (String) OpenSearch catalog identifier (read only)
 - `id` (String) Terraform import identifier.
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)
 
 ## Import
 
