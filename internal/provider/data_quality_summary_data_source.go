@@ -13,7 +13,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
@@ -78,115 +80,204 @@ func (d *dataQualitySummaryDataSource) Read(ctx context.Context, req datasource.
 	}
 
 	// Map response to model
-	d.updateModelFromResponse(ctx, &config, response)
+	resp.Diagnostics.Append(d.updateModelFromResponse(ctx, &config, response)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
 }
 
-func (d *dataQualitySummaryDataSource) updateModelFromResponse(ctx context.Context, model *datasource_data_quality_summary.DataQualitySummaryModel, response map[string]interface{}) {
+func (d *dataQualitySummaryDataSource) updateModelFromResponse(ctx context.Context, model *datasource_data_quality_summary.DataQualitySummaryModel, response map[string]interface{}) diag.Diagnostics {
 	// The catalogId is already set from the configuration
+	var diags diag.Diagnostics
 
-	// Map category_counts
-	if categoryCounts, ok := response["categoryCounts"].([]interface{}); ok {
-		categoryList := make([]datasource_data_quality_summary.CategoryCountsValue, 0, len(categoryCounts))
-		for _, item := range categoryCounts {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				categoryCount := datasource_data_quality_summary.CategoryCountsValue{
-					Category:              types.StringValue(getStringFromMap(itemMap, "category")),
-					FailedEvaluations:     types.Int64Value(getInt64FromMap(itemMap, "failedEvaluations")),
-					SuccessfulEvaluations: types.Int64Value(getInt64FromMap(itemMap, "successfulEvaluations")),
-					TotalEvaluations:      types.Int64Value(getInt64FromMap(itemMap, "totalEvaluations")),
-				}
-				categoryList = append(categoryList, categoryCount)
-			}
-		}
-		categoryListValue, diags := types.ListValueFrom(ctx, datasource_data_quality_summary.CategoryCountsType{}.ValueType(ctx).Type(ctx), categoryList)
-		if diags.HasError() {
-			tflog.Error(ctx, "Error creating category counts list", map[string]interface{}{"errors": diags})
-			model.CategoryCounts = types.ListNull(datasource_data_quality_summary.CategoryCountsType{}.ValueType(ctx).Type(ctx))
-		} else {
-			model.CategoryCounts = categoryListValue
-		}
-	} else {
-		model.CategoryCounts = types.ListNull(datasource_data_quality_summary.CategoryCountsType{})
+	categoryList, d1 := buildSummaryCategoryCountsList(ctx, response["categoryCounts"])
+	diags.Append(d1...)
+	model.CategoryCounts = categoryList
+
+	dailyList, d2 := buildSummaryDailySummariesList(ctx, response["dailySummaries"])
+	diags.Append(d2...)
+	model.DailySummaries = dailyList
+
+	schemaList, d3 := buildSummarySchemaSummariesList(ctx, response["schemaSummaries"])
+	diags.Append(d3...)
+	model.SchemaSummaries = schemaList
+
+	severityList, d4 := buildSummarySeverityCountsList(ctx, response["severityCounts"])
+	diags.Append(d4...)
+	model.SeverityCounts = severityList
+
+	return diags
+}
+
+// The nested row values must be built with the generated constructors. A plain struct literal
+// leaves the unexported state field at its zero value (ValueStateNull), so ToTerraformValue
+// serializes the row as null regardless of the field values.
+func buildSummaryCategoryCountsList(ctx context.Context, raw interface{}) (types.List, diag.Diagnostics) {
+	elementType := datasource_data_quality_summary.CategoryCountsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_data_quality_summary.CategoryCountsValue{}.AttributeTypes(ctx),
+		},
+	}
+	items, ok := raw.([]interface{})
+	if !ok {
+		return types.ListNull(elementType), nil
 	}
 
-	// Map daily_summaries
-	if dailySummaries, ok := response["dailySummaries"].([]interface{}); ok {
-		dailyList := make([]datasource_data_quality_summary.DailySummariesValue, 0, len(dailySummaries))
-		for _, item := range dailySummaries {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				dailySummary := datasource_data_quality_summary.DailySummariesValue{
-					Day:                   types.StringValue(getStringFromMap(itemMap, "day")),
-					FailedEvaluations:     types.Int64Value(getInt64FromMap(itemMap, "failedEvaluations")),
-					SuccessfulEvaluations: types.Int64Value(getInt64FromMap(itemMap, "successfulEvaluations")),
-					TotalEvaluations:      types.Int64Value(getInt64FromMap(itemMap, "totalEvaluations")),
-				}
-				dailyList = append(dailyList, dailySummary)
-			}
+	var diags diag.Diagnostics
+	attributeTypes := datasource_data_quality_summary.CategoryCountsValue{}.AttributeTypes(ctx)
+	values := make([]datasource_data_quality_summary.CategoryCountsValue, 0, len(items))
+	for _, item := range items {
+		itemMap, ok := item.(map[string]interface{})
+		if !ok {
+			continue
 		}
-		dailyListValue, diags := types.ListValueFrom(ctx, datasource_data_quality_summary.DailySummariesType{}.ValueType(ctx).Type(ctx), dailyList)
-		if diags.HasError() {
-			tflog.Error(ctx, "Error creating daily summaries list", map[string]interface{}{"errors": diags})
-			model.DailySummaries = types.ListNull(datasource_data_quality_summary.DailySummariesType{}.ValueType(ctx).Type(ctx))
-		} else {
-			model.DailySummaries = dailyListValue
+		attributes := map[string]attr.Value{
+			"category":               types.StringValue(getStringFromMap(itemMap, "category")),
+			"failed_evaluations":     types.Int64Value(getInt64FromMap(itemMap, "failedEvaluations")),
+			"successful_evaluations": types.Int64Value(getInt64FromMap(itemMap, "successfulEvaluations")),
+			"total_evaluations":      types.Int64Value(getInt64FromMap(itemMap, "totalEvaluations")),
 		}
-	} else {
-		model.DailySummaries = types.ListNull(datasource_data_quality_summary.DailySummariesType{})
+		value, d := datasource_data_quality_summary.NewCategoryCountsValue(attributeTypes, attributes)
+		diags.Append(d...)
+		if d.HasError() {
+			continue
+		}
+		values = append(values, value)
 	}
 
-	// Map schema_summaries
-	if schemaSummaries, ok := response["schemaSummaries"].([]interface{}); ok {
-		schemaList := make([]datasource_data_quality_summary.SchemaSummariesValue, 0, len(schemaSummaries))
-		for _, item := range schemaSummaries {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				schemaSummary := datasource_data_quality_summary.SchemaSummariesValue{
-					SchemaId:              types.StringValue(getStringFromMap(itemMap, "schemaId")),
-					EvaluatedChecks:       types.Int64Value(getInt64FromMap(itemMap, "evaluatedChecks")),
-					FailedChecks:          types.Int64Value(getInt64FromMap(itemMap, "failedChecks")),
-					NotYetEvaluatedChecks: types.Int64Value(getInt64FromMap(itemMap, "notYetEvaluatedChecks")),
-					NumberOfChecks:        types.Int64Value(getInt64FromMap(itemMap, "numberOfChecks")),
-					SuccessfulChecks:      types.Int64Value(getInt64FromMap(itemMap, "successfulChecks")),
-				}
-				schemaList = append(schemaList, schemaSummary)
-			}
-		}
-		schemaListValue, diags := types.ListValueFrom(ctx, datasource_data_quality_summary.SchemaSummariesType{}.ValueType(ctx).Type(ctx), schemaList)
-		if diags.HasError() {
-			tflog.Error(ctx, "Error creating schema summaries list", map[string]interface{}{"errors": diags})
-			model.SchemaSummaries = types.ListNull(datasource_data_quality_summary.SchemaSummariesType{}.ValueType(ctx).Type(ctx))
-		} else {
-			model.SchemaSummaries = schemaListValue
-		}
-	} else {
-		model.SchemaSummaries = types.ListNull(datasource_data_quality_summary.SchemaSummariesType{})
+	listValue, d := types.ListValueFrom(ctx, elementType, values)
+	diags.Append(d...)
+	if d.HasError() {
+		return types.ListNull(elementType), diags
+	}
+	return listValue, diags
+}
+
+func buildSummaryDailySummariesList(ctx context.Context, raw interface{}) (types.List, diag.Diagnostics) {
+	elementType := datasource_data_quality_summary.DailySummariesType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_data_quality_summary.DailySummariesValue{}.AttributeTypes(ctx),
+		},
+	}
+	items, ok := raw.([]interface{})
+	if !ok {
+		return types.ListNull(elementType), nil
 	}
 
-	// Map severity_counts
-	if severityCounts, ok := response["severityCounts"].([]interface{}); ok {
-		severityList := make([]datasource_data_quality_summary.SeverityCountsValue, 0, len(severityCounts))
-		for _, item := range severityCounts {
-			if itemMap, ok := item.(map[string]interface{}); ok {
-				severityCount := datasource_data_quality_summary.SeverityCountsValue{
-					Severity:              types.StringValue(getStringFromMap(itemMap, "severity")),
-					FailedEvaluations:     types.Int64Value(getInt64FromMap(itemMap, "failedEvaluations")),
-					SuccessfulEvaluations: types.Int64Value(getInt64FromMap(itemMap, "successfulEvaluations")),
-					TotalEvaluations:      types.Int64Value(getInt64FromMap(itemMap, "totalEvaluations")),
-				}
-				severityList = append(severityList, severityCount)
-			}
+	var diags diag.Diagnostics
+	attributeTypes := datasource_data_quality_summary.DailySummariesValue{}.AttributeTypes(ctx)
+	values := make([]datasource_data_quality_summary.DailySummariesValue, 0, len(items))
+	for _, item := range items {
+		itemMap, ok := item.(map[string]interface{})
+		if !ok {
+			continue
 		}
-		severityListValue, diags := types.ListValueFrom(ctx, datasource_data_quality_summary.SeverityCountsType{}.ValueType(ctx).Type(ctx), severityList)
-		if diags.HasError() {
-			tflog.Error(ctx, "Error creating severity counts list", map[string]interface{}{"errors": diags})
-			model.SeverityCounts = types.ListNull(datasource_data_quality_summary.SeverityCountsType{}.ValueType(ctx).Type(ctx))
-		} else {
-			model.SeverityCounts = severityListValue
+		attributes := map[string]attr.Value{
+			"day":                    types.StringValue(getStringFromMap(itemMap, "day")),
+			"failed_evaluations":     types.Int64Value(getInt64FromMap(itemMap, "failedEvaluations")),
+			"successful_evaluations": types.Int64Value(getInt64FromMap(itemMap, "successfulEvaluations")),
+			"total_evaluations":      types.Int64Value(getInt64FromMap(itemMap, "totalEvaluations")),
 		}
-	} else {
-		model.SeverityCounts = types.ListNull(datasource_data_quality_summary.SeverityCountsType{})
+		value, d := datasource_data_quality_summary.NewDailySummariesValue(attributeTypes, attributes)
+		diags.Append(d...)
+		if d.HasError() {
+			continue
+		}
+		values = append(values, value)
 	}
+
+	listValue, d := types.ListValueFrom(ctx, elementType, values)
+	diags.Append(d...)
+	if d.HasError() {
+		return types.ListNull(elementType), diags
+	}
+	return listValue, diags
+}
+
+func buildSummarySchemaSummariesList(ctx context.Context, raw interface{}) (types.List, diag.Diagnostics) {
+	elementType := datasource_data_quality_summary.SchemaSummariesType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_data_quality_summary.SchemaSummariesValue{}.AttributeTypes(ctx),
+		},
+	}
+	items, ok := raw.([]interface{})
+	if !ok {
+		return types.ListNull(elementType), nil
+	}
+
+	var diags diag.Diagnostics
+	attributeTypes := datasource_data_quality_summary.SchemaSummariesValue{}.AttributeTypes(ctx)
+	values := make([]datasource_data_quality_summary.SchemaSummariesValue, 0, len(items))
+	for _, item := range items {
+		itemMap, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		attributes := map[string]attr.Value{
+			"schema_id":                types.StringValue(getStringFromMap(itemMap, "schemaId")),
+			"evaluated_checks":         types.Int64Value(getInt64FromMap(itemMap, "evaluatedChecks")),
+			"failed_checks":            types.Int64Value(getInt64FromMap(itemMap, "failedChecks")),
+			"not_yet_evaluated_checks": types.Int64Value(getInt64FromMap(itemMap, "notYetEvaluatedChecks")),
+			"number_of_checks":         types.Int64Value(getInt64FromMap(itemMap, "numberOfChecks")),
+			"successful_checks":        types.Int64Value(getInt64FromMap(itemMap, "successfulChecks")),
+		}
+		value, d := datasource_data_quality_summary.NewSchemaSummariesValue(attributeTypes, attributes)
+		diags.Append(d...)
+		if d.HasError() {
+			continue
+		}
+		values = append(values, value)
+	}
+
+	listValue, d := types.ListValueFrom(ctx, elementType, values)
+	diags.Append(d...)
+	if d.HasError() {
+		return types.ListNull(elementType), diags
+	}
+	return listValue, diags
+}
+
+func buildSummarySeverityCountsList(ctx context.Context, raw interface{}) (types.List, diag.Diagnostics) {
+	elementType := datasource_data_quality_summary.SeverityCountsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_data_quality_summary.SeverityCountsValue{}.AttributeTypes(ctx),
+		},
+	}
+	items, ok := raw.([]interface{})
+	if !ok {
+		return types.ListNull(elementType), nil
+	}
+
+	var diags diag.Diagnostics
+	attributeTypes := datasource_data_quality_summary.SeverityCountsValue{}.AttributeTypes(ctx)
+	values := make([]datasource_data_quality_summary.SeverityCountsValue, 0, len(items))
+	for _, item := range items {
+		itemMap, ok := item.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		attributes := map[string]attr.Value{
+			"severity":               types.StringValue(getStringFromMap(itemMap, "severity")),
+			"failed_evaluations":     types.Int64Value(getInt64FromMap(itemMap, "failedEvaluations")),
+			"successful_evaluations": types.Int64Value(getInt64FromMap(itemMap, "successfulEvaluations")),
+			"total_evaluations":      types.Int64Value(getInt64FromMap(itemMap, "totalEvaluations")),
+		}
+		value, d := datasource_data_quality_summary.NewSeverityCountsValue(attributeTypes, attributes)
+		diags.Append(d...)
+		if d.HasError() {
+			continue
+		}
+		values = append(values, value)
+	}
+
+	listValue, d := types.ListValueFrom(ctx, elementType, values)
+	diags.Append(d...)
+	if d.HasError() {
+		return types.ListNull(elementType), diags
+	}
+	return listValue, diags
 }
 
 // Helper functions to safely extract values from maps
