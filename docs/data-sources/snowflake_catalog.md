@@ -32,6 +32,15 @@ description: |-
 - `private_key_passphrase` (String) Snowflake private key passphrase
 - `read_only` (Boolean) Is catalog read only
 - `role` (String) Snowflake role
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
 - `username` (String) Snowflake username
 - `validate` (Boolean) Validate catalog configuration before creation
 - `warehouse` (String) Snowflake warehouse name
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)

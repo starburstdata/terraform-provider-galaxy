@@ -46,6 +46,15 @@ description: |-
 
 - `catalog_id` (String) S3 catalog identifier (read only)
 - `id` (String) Terraform import identifier.
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)
 
 ## Import
 

@@ -37,8 +37,7 @@ func testAccDataSourceMongoDBCatalogValidationConfig(suffix string) string {
 	return fmt.Sprintf(`
 resource "galaxy_mongodb_catalog" "test" {
   name            = "mongoval%[1]s"
-  host            = "184.72.111.164:57017/admin"
-  database        = "admin"
+  hosts           = "184.72.111.164:57017"
   username        = "galaxy-test"
   password        = "9bfn9v39chkmysgq"
   read_only       = false

@@ -41,4 +41,13 @@ description: |-
 - `role_arn` (String) AWS cross account role ARN
 - `secret_key` (String) AWS secret key
 - `ssh_tunnel_id` (String) SSH tunnel identifier
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
 - `validate` (Boolean) Validate catalog configuration before creation
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)

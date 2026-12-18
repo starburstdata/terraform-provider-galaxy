@@ -68,8 +68,15 @@ func (d *redshift_catalogsDataSource) Read(ctx context.Context, req datasource.R
 
 	tflog.Debug(ctx, "Reading redshift_catalogs with automatic pagination")
 
+	tagFilters, tagDiags := catalogsTagFilterValues(ctx, config.Tag)
+	resp.Diagnostics.Append(tagDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	path := appendCatalogsTagQuery("/public/api/v1/catalogType/redshift/catalog", tagFilters)
+
 	// Use automatic pagination to get ALL Redshift catalogs across all pages
-	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, "/public/api/v1/catalog?catalogType=REDSHIFT")
+	allCatalogs, err := d.client.GetAllPaginatedResults(ctx, path)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Error reading redshift_catalogs",
@@ -106,6 +113,8 @@ func (d *redshift_catalogsDataSource) Read(ctx context.Context, req datasource.R
 		emptyList, _ := types.ListValueFrom(ctx, elementType, []datasource_redshift_catalogs.ResultValue{})
 		config.Result = emptyList
 	}
+
+	config.Tag = catalogsTagStateList(tagFilters)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
 }
@@ -170,12 +179,31 @@ func (d *redshift_catalogsDataSource) mapSingleRedshiftCatalog(ctx context.Conte
 		attributes["endpoint"] = types.StringNull()
 	}
 
+	if privateLinkId, ok := catalogMap["privateLinkId"].(string); ok && privateLinkId != "" {
+		attributes["private_link_id"] = types.StringValue(privateLinkId)
+	} else {
+		attributes["private_link_id"] = types.StringNull()
+	}
+
 	// Handle validate field
 	if validate, ok := catalogMap["validate"].(bool); ok {
 		attributes["validate"] = types.BoolValue(validate)
 	} else {
 		attributes["validate"] = types.BoolNull()
 	}
+
+	attributes["tags"] = mapRedshiftCatalogsTags(ctx, catalogMap["tags"])
+
+	setOptionalString(attributes, catalogMap, "access_key", "accessKey")
+	setOptionalString(attributes, catalogMap, "auth_type", "authType")
+	setOptionalBool(attributes, catalogMap, "read_only", "readOnly")
+	setOptionalString(attributes, catalogMap, "region", "region")
+	setOptionalString(attributes, catalogMap, "role_arn", "roleArn")
+	setOptionalString(attributes, catalogMap, "ssh_tunnel_id", "sshTunnelId")
+	setOptionalString(attributes, catalogMap, "username", "username")
+
+	fillUnreturnedAttributes(ctx, "redshift_catalogs", attributeTypes, attributes, "password", "secret_key")
+
 	// Create the ResultValue using the constructor
 	catalog, diags := datasource_redshift_catalogs.NewResultValue(attributeTypes, attributes)
 	if diags.HasError() {
@@ -184,4 +212,42 @@ func (d *redshift_catalogsDataSource) mapSingleRedshiftCatalog(ctx context.Conte
 	}
 
 	return catalog
+}
+
+func mapRedshiftCatalogsTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_redshift_catalogs.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_redshift_catalogs.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_redshift_catalogs.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, d := datasource_redshift_catalogs.NewTagsValue(attrTypes, tagAttrs)
+		if d.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

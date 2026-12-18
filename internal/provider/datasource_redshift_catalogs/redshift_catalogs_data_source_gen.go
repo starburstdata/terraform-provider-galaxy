@@ -41,8 +41,8 @@ func RedshiftCatalogsDataSourceSchema(ctx context.Context) schema.Schema {
 						},
 						"endpoint": schema.StringAttribute{
 							Computed:            true,
-							Description:         "Redshift cluster endpoint",
-							MarkdownDescription: "Redshift cluster endpoint",
+							Description:         "Redshift cluster endpoint. Exactly one of endpoint or privateLinkId must be provided.",
+							MarkdownDescription: "Redshift cluster endpoint. Exactly one of endpoint or privateLinkId must be provided.",
 						},
 						"name": schema.StringAttribute{
 							Computed:            true,
@@ -53,6 +53,11 @@ func RedshiftCatalogsDataSourceSchema(ctx context.Context) schema.Schema {
 							Computed:            true,
 							Description:         "Password",
 							MarkdownDescription: "Password",
+						},
+						"private_link_id": schema.StringAttribute{
+							Computed:            true,
+							Description:         "PrivateLink identifier. Exactly one of endpoint or privateLinkId must be provided.",
+							MarkdownDescription: "PrivateLink identifier. Exactly one of endpoint or privateLinkId must be provided.",
 						},
 						"read_only": schema.BoolAttribute{
 							Computed:            true,
@@ -79,6 +84,30 @@ func RedshiftCatalogsDataSourceSchema(ctx context.Context) schema.Schema {
 							Description:         "SSH tunnel identifier",
 							MarkdownDescription: "SSH tunnel identifier",
 						},
+						"tags": schema.ListNestedAttribute{
+							NestedObject: schema.NestedAttributeObject{
+								Attributes: map[string]schema.Attribute{
+									"name": schema.StringAttribute{
+										Computed:            true,
+										Description:         "Tag name (read only)",
+										MarkdownDescription: "Tag name (read only)",
+									},
+									"tag_id": schema.StringAttribute{
+										Computed:            true,
+										Description:         "Tag ID (read only)",
+										MarkdownDescription: "Tag ID (read only)",
+									},
+								},
+								CustomType: TagsType{
+									ObjectType: types.ObjectType{
+										AttrTypes: TagsValue{}.AttributeTypes(ctx),
+									},
+								},
+							},
+							Computed:            true,
+							Description:         "Tags assigned directly to this catalog (read only)",
+							MarkdownDescription: "Tags assigned directly to this catalog (read only)",
+						},
 						"username": schema.StringAttribute{
 							Computed:            true,
 							Description:         "Username",
@@ -100,12 +129,20 @@ func RedshiftCatalogsDataSourceSchema(ctx context.Context) schema.Schema {
 				Description:         "A page of results.",
 				MarkdownDescription: "A page of results.",
 			},
+			"tag": schema.ListAttribute{
+				ElementType:         types.StringType,
+				Optional:            true,
+				Computed:            true,
+				Description:         "Return only catalogs that have all of these tags. Repeat the parameter for each tag, for example tag=tenant.acme&tag=dr.enabled. Each value is a full tag name, matched exactly. At most 10 values.",
+				MarkdownDescription: "Return only catalogs that have all of these tags. Repeat the parameter for each tag, for example tag=tenant.acme&tag=dr.enabled. Each value is a full tag name, matched exactly. At most 10 values.",
+			},
 		},
 	}
 }
 
 type RedshiftCatalogsModel struct {
 	Result types.List `tfsdk:"result"`
+	Tag    types.List `tfsdk:"tag"`
 }
 
 var _ basetypes.ObjectTypable = ResultType{}
@@ -259,6 +296,24 @@ func (t ResultType) ValueFromObject(ctx context.Context, in basetypes.ObjectValu
 			fmt.Sprintf(`password expected to be basetypes.StringValue, was: %T`, passwordAttribute))
 	}
 
+	privateLinkIdAttribute, ok := attributes["private_link_id"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`private_link_id is missing from object`)
+
+		return nil, diags
+	}
+
+	privateLinkIdVal, ok := privateLinkIdAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`private_link_id expected to be basetypes.StringValue, was: %T`, privateLinkIdAttribute))
+	}
+
 	readOnlyAttribute, ok := attributes["read_only"]
 
 	if !ok {
@@ -349,6 +404,24 @@ func (t ResultType) ValueFromObject(ctx context.Context, in basetypes.ObjectValu
 			fmt.Sprintf(`ssh_tunnel_id expected to be basetypes.StringValue, was: %T`, sshTunnelIdAttribute))
 	}
 
+	tagsAttribute, ok := attributes["tags"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tags is missing from object`)
+
+		return nil, diags
+	}
+
+	tagsVal, ok := tagsAttribute.(basetypes.ListValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tags expected to be basetypes.ListValue, was: %T`, tagsAttribute))
+	}
+
 	usernameAttribute, ok := attributes["username"]
 
 	if !ok {
@@ -390,21 +463,23 @@ func (t ResultType) ValueFromObject(ctx context.Context, in basetypes.ObjectValu
 	}
 
 	return ResultValue{
-		AccessKey:   accessKeyVal,
-		AuthType:    authTypeVal,
-		CatalogId:   catalogIdVal,
-		Description: descriptionVal,
-		Endpoint:    endpointVal,
-		Name:        nameVal,
-		Password:    passwordVal,
-		ReadOnly:    readOnlyVal,
-		Region:      regionVal,
-		RoleArn:     roleArnVal,
-		SecretKey:   secretKeyVal,
-		SshTunnelId: sshTunnelIdVal,
-		Username:    usernameVal,
-		Validate:    validateVal,
-		state:       attr.ValueStateKnown,
+		AccessKey:     accessKeyVal,
+		AuthType:      authTypeVal,
+		CatalogId:     catalogIdVal,
+		Description:   descriptionVal,
+		Endpoint:      endpointVal,
+		Name:          nameVal,
+		Password:      passwordVal,
+		PrivateLinkId: privateLinkIdVal,
+		ReadOnly:      readOnlyVal,
+		Region:        regionVal,
+		RoleArn:       roleArnVal,
+		SecretKey:     secretKeyVal,
+		SshTunnelId:   sshTunnelIdVal,
+		Tags:          tagsVal,
+		Username:      usernameVal,
+		Validate:      validateVal,
+		state:         attr.ValueStateKnown,
 	}, diags
 }
 
@@ -597,6 +672,24 @@ func NewResultValue(attributeTypes map[string]attr.Type, attributes map[string]a
 			fmt.Sprintf(`password expected to be basetypes.StringValue, was: %T`, passwordAttribute))
 	}
 
+	privateLinkIdAttribute, ok := attributes["private_link_id"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`private_link_id is missing from object`)
+
+		return NewResultValueUnknown(), diags
+	}
+
+	privateLinkIdVal, ok := privateLinkIdAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`private_link_id expected to be basetypes.StringValue, was: %T`, privateLinkIdAttribute))
+	}
+
 	readOnlyAttribute, ok := attributes["read_only"]
 
 	if !ok {
@@ -687,6 +780,24 @@ func NewResultValue(attributeTypes map[string]attr.Type, attributes map[string]a
 			fmt.Sprintf(`ssh_tunnel_id expected to be basetypes.StringValue, was: %T`, sshTunnelIdAttribute))
 	}
 
+	tagsAttribute, ok := attributes["tags"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tags is missing from object`)
+
+		return NewResultValueUnknown(), diags
+	}
+
+	tagsVal, ok := tagsAttribute.(basetypes.ListValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tags expected to be basetypes.ListValue, was: %T`, tagsAttribute))
+	}
+
 	usernameAttribute, ok := attributes["username"]
 
 	if !ok {
@@ -728,21 +839,23 @@ func NewResultValue(attributeTypes map[string]attr.Type, attributes map[string]a
 	}
 
 	return ResultValue{
-		AccessKey:   accessKeyVal,
-		AuthType:    authTypeVal,
-		CatalogId:   catalogIdVal,
-		Description: descriptionVal,
-		Endpoint:    endpointVal,
-		Name:        nameVal,
-		Password:    passwordVal,
-		ReadOnly:    readOnlyVal,
-		Region:      regionVal,
-		RoleArn:     roleArnVal,
-		SecretKey:   secretKeyVal,
-		SshTunnelId: sshTunnelIdVal,
-		Username:    usernameVal,
-		Validate:    validateVal,
-		state:       attr.ValueStateKnown,
+		AccessKey:     accessKeyVal,
+		AuthType:      authTypeVal,
+		CatalogId:     catalogIdVal,
+		Description:   descriptionVal,
+		Endpoint:      endpointVal,
+		Name:          nameVal,
+		Password:      passwordVal,
+		PrivateLinkId: privateLinkIdVal,
+		ReadOnly:      readOnlyVal,
+		Region:        regionVal,
+		RoleArn:       roleArnVal,
+		SecretKey:     secretKeyVal,
+		SshTunnelId:   sshTunnelIdVal,
+		Tags:          tagsVal,
+		Username:      usernameVal,
+		Validate:      validateVal,
+		state:         attr.ValueStateKnown,
 	}, diags
 }
 
@@ -814,25 +927,27 @@ func (t ResultType) ValueType(ctx context.Context) attr.Value {
 var _ basetypes.ObjectValuable = ResultValue{}
 
 type ResultValue struct {
-	AccessKey   basetypes.StringValue `tfsdk:"access_key"`
-	AuthType    basetypes.StringValue `tfsdk:"auth_type"`
-	CatalogId   basetypes.StringValue `tfsdk:"catalog_id"`
-	Description basetypes.StringValue `tfsdk:"description"`
-	Endpoint    basetypes.StringValue `tfsdk:"endpoint"`
-	Name        basetypes.StringValue `tfsdk:"name"`
-	Password    basetypes.StringValue `tfsdk:"password"`
-	ReadOnly    basetypes.BoolValue   `tfsdk:"read_only"`
-	Region      basetypes.StringValue `tfsdk:"region"`
-	RoleArn     basetypes.StringValue `tfsdk:"role_arn"`
-	SecretKey   basetypes.StringValue `tfsdk:"secret_key"`
-	SshTunnelId basetypes.StringValue `tfsdk:"ssh_tunnel_id"`
-	Username    basetypes.StringValue `tfsdk:"username"`
-	Validate    basetypes.BoolValue   `tfsdk:"validate"`
-	state       attr.ValueState
+	AccessKey     basetypes.StringValue `tfsdk:"access_key"`
+	AuthType      basetypes.StringValue `tfsdk:"auth_type"`
+	CatalogId     basetypes.StringValue `tfsdk:"catalog_id"`
+	Description   basetypes.StringValue `tfsdk:"description"`
+	Endpoint      basetypes.StringValue `tfsdk:"endpoint"`
+	Name          basetypes.StringValue `tfsdk:"name"`
+	Password      basetypes.StringValue `tfsdk:"password"`
+	PrivateLinkId basetypes.StringValue `tfsdk:"private_link_id"`
+	ReadOnly      basetypes.BoolValue   `tfsdk:"read_only"`
+	Region        basetypes.StringValue `tfsdk:"region"`
+	RoleArn       basetypes.StringValue `tfsdk:"role_arn"`
+	SecretKey     basetypes.StringValue `tfsdk:"secret_key"`
+	SshTunnelId   basetypes.StringValue `tfsdk:"ssh_tunnel_id"`
+	Tags          basetypes.ListValue   `tfsdk:"tags"`
+	Username      basetypes.StringValue `tfsdk:"username"`
+	Validate      basetypes.BoolValue   `tfsdk:"validate"`
+	state         attr.ValueState
 }
 
 func (v ResultValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 14)
+	attrTypes := make(map[string]tftypes.Type, 16)
 
 	var val tftypes.Value
 	var err error
@@ -844,11 +959,15 @@ func (v ResultValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 	attrTypes["endpoint"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["name"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["password"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["private_link_id"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["read_only"] = basetypes.BoolType{}.TerraformType(ctx)
 	attrTypes["region"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["role_arn"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["secret_key"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["ssh_tunnel_id"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["tags"] = basetypes.ListType{
+		ElemType: TagsValue{}.Type(ctx),
+	}.TerraformType(ctx)
 	attrTypes["username"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["validate"] = basetypes.BoolType{}.TerraformType(ctx)
 
@@ -856,7 +975,7 @@ func (v ResultValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 14)
+		vals := make(map[string]tftypes.Value, 16)
 
 		val, err = v.AccessKey.ToTerraformValue(ctx)
 
@@ -914,6 +1033,14 @@ func (v ResultValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 
 		vals["password"] = val
 
+		val, err = v.PrivateLinkId.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["private_link_id"] = val
+
 		val, err = v.ReadOnly.ToTerraformValue(ctx)
 
 		if err != nil {
@@ -953,6 +1080,14 @@ func (v ResultValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 		}
 
 		vals["ssh_tunnel_id"] = val
+
+		val, err = v.Tags.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["tags"] = val
 
 		val, err = v.Username.ToTerraformValue(ctx)
 
@@ -999,21 +1134,54 @@ func (v ResultValue) String() string {
 func (v ResultValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
+	tags := types.ListValueMust(
+		TagsType{
+			basetypes.ObjectType{
+				AttrTypes: TagsValue{}.AttributeTypes(ctx),
+			},
+		},
+		v.Tags.Elements(),
+	)
+
+	if v.Tags.IsNull() {
+		tags = types.ListNull(
+			TagsType{
+				basetypes.ObjectType{
+					AttrTypes: TagsValue{}.AttributeTypes(ctx),
+				},
+			},
+		)
+	}
+
+	if v.Tags.IsUnknown() {
+		tags = types.ListUnknown(
+			TagsType{
+				basetypes.ObjectType{
+					AttrTypes: TagsValue{}.AttributeTypes(ctx),
+				},
+			},
+		)
+	}
+
 	attributeTypes := map[string]attr.Type{
-		"access_key":    basetypes.StringType{},
-		"auth_type":     basetypes.StringType{},
-		"catalog_id":    basetypes.StringType{},
-		"description":   basetypes.StringType{},
-		"endpoint":      basetypes.StringType{},
-		"name":          basetypes.StringType{},
-		"password":      basetypes.StringType{},
-		"read_only":     basetypes.BoolType{},
-		"region":        basetypes.StringType{},
-		"role_arn":      basetypes.StringType{},
-		"secret_key":    basetypes.StringType{},
-		"ssh_tunnel_id": basetypes.StringType{},
-		"username":      basetypes.StringType{},
-		"validate":      basetypes.BoolType{},
+		"access_key":      basetypes.StringType{},
+		"auth_type":       basetypes.StringType{},
+		"catalog_id":      basetypes.StringType{},
+		"description":     basetypes.StringType{},
+		"endpoint":        basetypes.StringType{},
+		"name":            basetypes.StringType{},
+		"password":        basetypes.StringType{},
+		"private_link_id": basetypes.StringType{},
+		"read_only":       basetypes.BoolType{},
+		"region":          basetypes.StringType{},
+		"role_arn":        basetypes.StringType{},
+		"secret_key":      basetypes.StringType{},
+		"ssh_tunnel_id":   basetypes.StringType{},
+		"tags": basetypes.ListType{
+			ElemType: TagsValue{}.Type(ctx),
+		},
+		"username": basetypes.StringType{},
+		"validate": basetypes.BoolType{},
 	}
 
 	if v.IsNull() {
@@ -1027,20 +1195,22 @@ func (v ResultValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, 
 	objVal, diags := types.ObjectValue(
 		attributeTypes,
 		map[string]attr.Value{
-			"access_key":    v.AccessKey,
-			"auth_type":     v.AuthType,
-			"catalog_id":    v.CatalogId,
-			"description":   v.Description,
-			"endpoint":      v.Endpoint,
-			"name":          v.Name,
-			"password":      v.Password,
-			"read_only":     v.ReadOnly,
-			"region":        v.Region,
-			"role_arn":      v.RoleArn,
-			"secret_key":    v.SecretKey,
-			"ssh_tunnel_id": v.SshTunnelId,
-			"username":      v.Username,
-			"validate":      v.Validate,
+			"access_key":      v.AccessKey,
+			"auth_type":       v.AuthType,
+			"catalog_id":      v.CatalogId,
+			"description":     v.Description,
+			"endpoint":        v.Endpoint,
+			"name":            v.Name,
+			"password":        v.Password,
+			"private_link_id": v.PrivateLinkId,
+			"read_only":       v.ReadOnly,
+			"region":          v.Region,
+			"role_arn":        v.RoleArn,
+			"secret_key":      v.SecretKey,
+			"ssh_tunnel_id":   v.SshTunnelId,
+			"tags":            tags,
+			"username":        v.Username,
+			"validate":        v.Validate,
 		})
 
 	return objVal, diags
@@ -1089,6 +1259,10 @@ func (v ResultValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.PrivateLinkId.Equal(other.PrivateLinkId) {
+		return false
+	}
+
 	if !v.ReadOnly.Equal(other.ReadOnly) {
 		return false
 	}
@@ -1106,6 +1280,10 @@ func (v ResultValue) Equal(o attr.Value) bool {
 	}
 
 	if !v.SshTunnelId.Equal(other.SshTunnelId) {
+		return false
+	}
+
+	if !v.Tags.Equal(other.Tags) {
 		return false
 	}
 
@@ -1130,19 +1308,402 @@ func (v ResultValue) Type(ctx context.Context) attr.Type {
 
 func (v ResultValue) AttributeTypes(ctx context.Context) map[string]attr.Type {
 	return map[string]attr.Type{
-		"access_key":    basetypes.StringType{},
-		"auth_type":     basetypes.StringType{},
-		"catalog_id":    basetypes.StringType{},
-		"description":   basetypes.StringType{},
-		"endpoint":      basetypes.StringType{},
-		"name":          basetypes.StringType{},
-		"password":      basetypes.StringType{},
-		"read_only":     basetypes.BoolType{},
-		"region":        basetypes.StringType{},
-		"role_arn":      basetypes.StringType{},
-		"secret_key":    basetypes.StringType{},
-		"ssh_tunnel_id": basetypes.StringType{},
-		"username":      basetypes.StringType{},
-		"validate":      basetypes.BoolType{},
+		"access_key":      basetypes.StringType{},
+		"auth_type":       basetypes.StringType{},
+		"catalog_id":      basetypes.StringType{},
+		"description":     basetypes.StringType{},
+		"endpoint":        basetypes.StringType{},
+		"name":            basetypes.StringType{},
+		"password":        basetypes.StringType{},
+		"private_link_id": basetypes.StringType{},
+		"read_only":       basetypes.BoolType{},
+		"region":          basetypes.StringType{},
+		"role_arn":        basetypes.StringType{},
+		"secret_key":      basetypes.StringType{},
+		"ssh_tunnel_id":   basetypes.StringType{},
+		"tags": basetypes.ListType{
+			ElemType: TagsValue{}.Type(ctx),
+		},
+		"username": basetypes.StringType{},
+		"validate": basetypes.BoolType{},
+	}
+}
+
+var _ basetypes.ObjectTypable = TagsType{}
+
+type TagsType struct {
+	basetypes.ObjectType
+}
+
+func (t TagsType) Equal(o attr.Type) bool {
+	other, ok := o.(TagsType)
+
+	if !ok {
+		return false
+	}
+
+	return t.ObjectType.Equal(other.ObjectType)
+}
+
+func (t TagsType) String() string {
+	return "TagsType"
+}
+
+func (t TagsType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue) (basetypes.ObjectValuable, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	attributes := in.Attributes()
+
+	nameAttribute, ok := attributes["name"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`name is missing from object`)
+
+		return nil, diags
+	}
+
+	nameVal, ok := nameAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`name expected to be basetypes.StringValue, was: %T`, nameAttribute))
+	}
+
+	tagIdAttribute, ok := attributes["tag_id"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tag_id is missing from object`)
+
+		return nil, diags
+	}
+
+	tagIdVal, ok := tagIdAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tag_id expected to be basetypes.StringValue, was: %T`, tagIdAttribute))
+	}
+
+	if diags.HasError() {
+		return nil, diags
+	}
+
+	return TagsValue{
+		Name:  nameVal,
+		TagId: tagIdVal,
+		state: attr.ValueStateKnown,
+	}, diags
+}
+
+func NewTagsValueNull() TagsValue {
+	return TagsValue{
+		state: attr.ValueStateNull,
+	}
+}
+
+func NewTagsValueUnknown() TagsValue {
+	return TagsValue{
+		state: attr.ValueStateUnknown,
+	}
+}
+
+func NewTagsValue(attributeTypes map[string]attr.Type, attributes map[string]attr.Value) (TagsValue, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	// Reference: https://github.com/hashicorp/terraform-plugin-framework/issues/521
+	ctx := context.Background()
+
+	for name, attributeType := range attributeTypes {
+		attribute, ok := attributes[name]
+
+		if !ok {
+			diags.AddError(
+				"Missing TagsValue Attribute Value",
+				"While creating a TagsValue value, a missing attribute value was detected. "+
+					"A TagsValue must contain values for all attributes, even if null or unknown. "+
+					"This is always an issue with the provider and should be reported to the provider developers.\n\n"+
+					fmt.Sprintf("TagsValue Attribute Name (%s) Expected Type: %s", name, attributeType.String()),
+			)
+
+			continue
+		}
+
+		if !attributeType.Equal(attribute.Type(ctx)) {
+			diags.AddError(
+				"Invalid TagsValue Attribute Type",
+				"While creating a TagsValue value, an invalid attribute value was detected. "+
+					"A TagsValue must use a matching attribute type for the value. "+
+					"This is always an issue with the provider and should be reported to the provider developers.\n\n"+
+					fmt.Sprintf("TagsValue Attribute Name (%s) Expected Type: %s\n", name, attributeType.String())+
+					fmt.Sprintf("TagsValue Attribute Name (%s) Given Type: %s", name, attribute.Type(ctx)),
+			)
+		}
+	}
+
+	for name := range attributes {
+		_, ok := attributeTypes[name]
+
+		if !ok {
+			diags.AddError(
+				"Extra TagsValue Attribute Value",
+				"While creating a TagsValue value, an extra attribute value was detected. "+
+					"A TagsValue must not contain values beyond the expected attribute types. "+
+					"This is always an issue with the provider and should be reported to the provider developers.\n\n"+
+					fmt.Sprintf("Extra TagsValue Attribute Name: %s", name),
+			)
+		}
+	}
+
+	if diags.HasError() {
+		return NewTagsValueUnknown(), diags
+	}
+
+	nameAttribute, ok := attributes["name"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`name is missing from object`)
+
+		return NewTagsValueUnknown(), diags
+	}
+
+	nameVal, ok := nameAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`name expected to be basetypes.StringValue, was: %T`, nameAttribute))
+	}
+
+	tagIdAttribute, ok := attributes["tag_id"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tag_id is missing from object`)
+
+		return NewTagsValueUnknown(), diags
+	}
+
+	tagIdVal, ok := tagIdAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tag_id expected to be basetypes.StringValue, was: %T`, tagIdAttribute))
+	}
+
+	if diags.HasError() {
+		return NewTagsValueUnknown(), diags
+	}
+
+	return TagsValue{
+		Name:  nameVal,
+		TagId: tagIdVal,
+		state: attr.ValueStateKnown,
+	}, diags
+}
+
+func NewTagsValueMust(attributeTypes map[string]attr.Type, attributes map[string]attr.Value) TagsValue {
+	object, diags := NewTagsValue(attributeTypes, attributes)
+
+	if diags.HasError() {
+		// This could potentially be added to the diag package.
+		diagsStrings := make([]string, 0, len(diags))
+
+		for _, diagnostic := range diags {
+			diagsStrings = append(diagsStrings, fmt.Sprintf(
+				"%s | %s | %s",
+				diagnostic.Severity(),
+				diagnostic.Summary(),
+				diagnostic.Detail()))
+		}
+
+		panic("NewTagsValueMust received error(s): " + strings.Join(diagsStrings, "\n"))
+	}
+
+	return object
+}
+
+func (t TagsType) ValueFromTerraform(ctx context.Context, in tftypes.Value) (attr.Value, error) {
+	if in.Type() == nil {
+		return NewTagsValueNull(), nil
+	}
+
+	if !in.Type().Equal(t.TerraformType(ctx)) {
+		return nil, fmt.Errorf("expected %s, got %s", t.TerraformType(ctx), in.Type())
+	}
+
+	if !in.IsKnown() {
+		return NewTagsValueUnknown(), nil
+	}
+
+	if in.IsNull() {
+		return NewTagsValueNull(), nil
+	}
+
+	attributes := map[string]attr.Value{}
+
+	val := map[string]tftypes.Value{}
+
+	err := in.As(&val)
+
+	if err != nil {
+		return nil, err
+	}
+
+	for k, v := range val {
+		a, err := t.AttrTypes[k].ValueFromTerraform(ctx, v)
+
+		if err != nil {
+			return nil, err
+		}
+
+		attributes[k] = a
+	}
+
+	return NewTagsValueMust(TagsValue{}.AttributeTypes(ctx), attributes), nil
+}
+
+func (t TagsType) ValueType(ctx context.Context) attr.Value {
+	return TagsValue{}
+}
+
+var _ basetypes.ObjectValuable = TagsValue{}
+
+type TagsValue struct {
+	Name  basetypes.StringValue `tfsdk:"name"`
+	TagId basetypes.StringValue `tfsdk:"tag_id"`
+	state attr.ValueState
+}
+
+func (v TagsValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
+	attrTypes := make(map[string]tftypes.Type, 2)
+
+	var val tftypes.Value
+	var err error
+
+	attrTypes["name"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["tag_id"] = basetypes.StringType{}.TerraformType(ctx)
+
+	objectType := tftypes.Object{AttributeTypes: attrTypes}
+
+	switch v.state {
+	case attr.ValueStateKnown:
+		vals := make(map[string]tftypes.Value, 2)
+
+		val, err = v.Name.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["name"] = val
+
+		val, err = v.TagId.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["tag_id"] = val
+
+		if err := tftypes.ValidateValue(objectType, vals); err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		return tftypes.NewValue(objectType, vals), nil
+	case attr.ValueStateNull:
+		return tftypes.NewValue(objectType, nil), nil
+	case attr.ValueStateUnknown:
+		return tftypes.NewValue(objectType, tftypes.UnknownValue), nil
+	default:
+		panic(fmt.Sprintf("unhandled Object state in ToTerraformValue: %s", v.state))
+	}
+}
+
+func (v TagsValue) IsNull() bool {
+	return v.state == attr.ValueStateNull
+}
+
+func (v TagsValue) IsUnknown() bool {
+	return v.state == attr.ValueStateUnknown
+}
+
+func (v TagsValue) String() string {
+	return "TagsValue"
+}
+
+func (v TagsValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	attributeTypes := map[string]attr.Type{
+		"name":   basetypes.StringType{},
+		"tag_id": basetypes.StringType{},
+	}
+
+	if v.IsNull() {
+		return types.ObjectNull(attributeTypes), diags
+	}
+
+	if v.IsUnknown() {
+		return types.ObjectUnknown(attributeTypes), diags
+	}
+
+	objVal, diags := types.ObjectValue(
+		attributeTypes,
+		map[string]attr.Value{
+			"name":   v.Name,
+			"tag_id": v.TagId,
+		})
+
+	return objVal, diags
+}
+
+func (v TagsValue) Equal(o attr.Value) bool {
+	other, ok := o.(TagsValue)
+
+	if !ok {
+		return false
+	}
+
+	if v.state != other.state {
+		return false
+	}
+
+	if v.state != attr.ValueStateKnown {
+		return true
+	}
+
+	if !v.Name.Equal(other.Name) {
+		return false
+	}
+
+	if !v.TagId.Equal(other.TagId) {
+		return false
+	}
+
+	return true
+}
+
+func (v TagsValue) Type(ctx context.Context) attr.Type {
+	return TagsType{
+		basetypes.ObjectType{
+			AttrTypes: v.AttributeTypes(ctx),
+		},
+	}
+}
+
+func (v TagsValue) AttributeTypes(ctx context.Context) map[string]attr.Type {
+	return map[string]attr.Type{
+		"name":   basetypes.StringType{},
+		"tag_id": basetypes.StringType{},
 	}
 }

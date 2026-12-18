@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -169,4 +170,50 @@ func (d *cassandra_catalogDataSource) updateModelFromResponse(ctx context.Contex
 	} else if model.Validate.IsUnknown() {
 		model.Validate = types.BoolNull()
 	}
+
+	if tlsEnabled, ok := response["tlsEnabled"].(bool); ok {
+		model.TlsEnabled = types.BoolValue(tlsEnabled)
+	} else if model.TlsEnabled.IsUnknown() {
+		model.TlsEnabled = types.BoolNull()
+	}
+
+	model.Tags = mapCassandraCatalogTags(ctx, response["tags"])
+}
+
+func mapCassandraCatalogTags(ctx context.Context, raw interface{}) types.List {
+	elementType := datasource_cassandra_catalog.TagsType{
+		ObjectType: types.ObjectType{
+			AttrTypes: datasource_cassandra_catalog.TagsValue{}.AttributeTypes(ctx),
+		},
+	}
+	attrTypes := datasource_cassandra_catalog.TagsValue{}.AttributeTypes(ctx)
+	tags, ok := raw.([]interface{})
+	if !ok || len(tags) == 0 {
+		listValue, _ := types.ListValue(elementType, []attr.Value{})
+		return listValue
+	}
+	elements := make([]attr.Value, 0, len(tags))
+	for _, tagRaw := range tags {
+		tagMap, ok := tagRaw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tagAttrs := map[string]attr.Value{
+			"name":   types.StringNull(),
+			"tag_id": types.StringNull(),
+		}
+		if v, ok := tagMap["name"].(string); ok {
+			tagAttrs["name"] = types.StringValue(v)
+		}
+		if v, ok := tagMap["tagId"].(string); ok {
+			tagAttrs["tag_id"] = types.StringValue(v)
+		}
+		tagValue, diags := datasource_cassandra_catalog.NewTagsValue(attrTypes, tagAttrs)
+		if diags.HasError() {
+			continue
+		}
+		elements = append(elements, tagValue)
+	}
+	listValue, _ := types.ListValue(elementType, elements)
+	return listValue
 }

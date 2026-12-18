@@ -29,7 +29,6 @@ description: |-
 ### Optional
 
 - `cloud_kind` (String) MongoDB cloud kind. Defaults to AWS.
-- `database` (String, Deprecated) Mongodb database
 - `description` (String) Catalog description
 - `dns_seed_list_enabled` (Boolean) Use DNS seed list (SRV). Defaults to false.
 - `federated_database_enabled` (Boolean) Is federated database. Defaults to false.
@@ -44,6 +43,15 @@ description: |-
 
 - `catalog_id` (String) MongoDB catalog identifier (read only)
 - `id` (String) Terraform import identifier.
+- `tags` (Attributes List) Tags assigned directly to this catalog (read only) (see [below for nested schema](#nestedatt--tags))
+
+<a id="nestedatt--tags"></a>
+### Nested Schema for `tags`
+
+Read-Only:
+
+- `name` (String) Tag name (read only)
+- `tag_id` (String) Tag ID (read only)
 
 ## Import
 

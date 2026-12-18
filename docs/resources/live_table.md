@@ -3,7 +3,7 @@
 page_title: "galaxy_live_table Resource - galaxy"
 subcategory: ""
 description: |-
-  Manages a live table. JSON-transform column and sort changes update the schema in place; existing column names retain their IDs. Apply column additions and removals separately when renaming would be ambiguous. Other substantive changes require replacement, including retention changes. Equivalent nested-column JSON formatting and empty arrays do not replace the table.
+  Manages a live table. JSON-transform column and sort changes update the schema in place; existing column names retain their IDs. Ambiguous column renames fail planning; apply additions and removals separately. Apply column reorders and parameter changes separately. Configured nested-column JSON controls its parser/type parameters and children; omitted values inside that JSON are not inherited from the remote schema. JSON-transform nested columns require trinoColumnName, trinoType.typeId, and fieldParserConfig.pointer. Blank nested JSON is invalid; use Terraform null to omit it or the JSON string [] to remove children. Other substantive changes require replacement, including retention changes. Equivalent nested-column JSON formatting and empty arrays do not replace the table.
 ---
 
 # galaxy_live_table (Resource)

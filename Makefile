@@ -43,13 +43,13 @@ lint:
 # Check and add license headers
 .PHONY: license
 license:
-	@go install github.com/google/addlicense@latest
+	@go install github.com/google/addlicense@v1.2.0
 	@addlicense -check -f .license-header.txt -ignore '**/*.yml' -ignore '**/*.yaml' -ignore '**/*.tf' -ignore '**/examples/**/*.sh' .
 
 # Add license headers to files missing them
 .PHONY: license-add
 license-add:
-	@go install github.com/google/addlicense@latest
+	@go install github.com/google/addlicense@v1.2.0
 	@addlicense -f .license-header.txt -ignore '**/*.yml' -ignore '**/*.yaml' -ignore '**/*.tf' -ignore '**/examples/**/*.sh' .
 
 # Run tests
