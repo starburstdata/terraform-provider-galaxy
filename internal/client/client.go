@@ -1607,6 +1607,37 @@ func (c *GalaxyClient) ListKafkaIngestSources(ctx context.Context) ([]interface{
 	return c.GetAllPaginatedResults(ctx, "/public/api/v1/kafkaIngestSource")
 }
 
+// Schema Registry resource CRUD
+func (c *GalaxyClient) CreateSchemaRegistry(ctx context.Context, registry interface{}) (map[string]interface{}, error) {
+	var result map[string]interface{}
+	err := c.doRequest(ctx, "POST", "/public/api/v1/schemaRegistry", registry, &result)
+	return result, err
+}
+
+func (c *GalaxyClient) GetSchemaRegistry(ctx context.Context, id string) (map[string]interface{}, error) {
+	var result map[string]interface{}
+	err := c.doRequest(ctx, "GET", apiPath("/public/api/v1/schemaRegistry/%s", id), nil, &result)
+	return result, err
+}
+
+func (c *GalaxyClient) UpdateSchemaRegistry(ctx context.Context, id string, registry interface{}) (map[string]interface{}, error) {
+	var result map[string]interface{}
+	err := c.doRequest(ctx, "PATCH", apiPath("/public/api/v1/schemaRegistry/%s", id), registry, &result)
+	return result, err
+}
+
+func (c *GalaxyClient) DeleteSchemaRegistry(ctx context.Context, id string) error {
+	return c.doRequest(ctx, "DELETE", apiPath("/public/api/v1/schemaRegistry/%s", id), nil, nil)
+}
+
+func (c *GalaxyClient) ListSchemaRegistries(ctx context.Context) ([]interface{}, error) {
+	return c.GetAllPaginatedResults(ctx, "/public/api/v1/schemaRegistry")
+}
+
+func (c *GalaxyClient) ListSchemaRegistrySubjects(ctx context.Context, schemaRegistryID string) ([]interface{}, error) {
+	return c.GetAllPaginatedResults(ctx, apiPath("/public/api/v1/schemaRegistry/%s/schemaRegistrySubject", schemaRegistryID))
+}
+
 // File Ingest Source resource CRUD
 func (c *GalaxyClient) CreateFileIngestSource(ctx context.Context, source interface{}) (map[string]interface{}, error) {
 	var result map[string]interface{}

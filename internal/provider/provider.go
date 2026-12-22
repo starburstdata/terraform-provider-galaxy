@@ -202,6 +202,9 @@ func (p *galaxyProvider) DataSources(ctx context.Context) []func() datasource.Da
 		NewKafkaIngestSourcesDataSource,
 		NewFileIngestSourceDataSource,
 		NewFileIngestSourcesDataSource,
+		NewSchemaRegistryDataSource,
+		NewSchemaRegistriesDataSource,
+		NewSchemaRegistrySubjectsDataSource,
 
 		// Catalog-specific data sources
 		NewS3CatalogDataSource,
@@ -269,6 +272,7 @@ func (p *galaxyProvider) Resources(ctx context.Context) []func() resource.Resour
 		NewLiveTableResource,
 		NewKafkaIngestSourceResource,
 		NewFileIngestSourceResource,
+		NewSchemaRegistryResource,
 
 		// Catalog resources
 		NewS3CatalogResource,
